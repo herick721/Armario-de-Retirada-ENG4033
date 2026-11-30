@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>imagina. · Painel do lojista</title>
+  <!-- O CSS define a aparência. O HTML abaixo cria os espaços que o JS preenche. -->
+  <link rel="stylesheet" href="painel.css">
+</head>
+<body>
+  <header class="container cabecalho">
+    <div class="marca">imagina<span>.</span></div>
+    <span class="modo">Ambiente de demonstração · Dados simulados</span>
+  </header>
+  <main class="container">
+    <div class="abertura">
+      <div>
+        <p class="sobretitulo">GESTÃO DE RETIRADAS</p>
+        <h1>Painel do lojista</h1>
+        <p>Deposite os pedidos pagos e acompanhe cada compartimento.</p>
+      </div>
+      <button id="reiniciar" class="botao leve" type="button">Reiniciar demonstração</button>
+    </div>
+    <!-- Mensagem após uma ação. role=status permite anunciar o resultado ao leitor de tela. -->
+    <p id="mensagem" class="mensagem" role="status">Escolha Depositar em um pedido pago ou Recolher no pedido expirado.</p>
+    <section aria-labelledby="titulo-portas">
+      <div class="titulo-secao">
+        <h2 id="titulo-portas">Compartimentos</h2>
+        <span id="sincronizacao" class="legenda">Carregando dados…</span>
+      </div>
+      <div id="portas" class="grade-portas"></div>
+    </section>
+    <div class="colunas">
+      <section class="bloco" aria-labelledby="titulo-pedidos">
+        <div class="titulo-secao"><h2 id="titulo-pedidos">Pedidos</h2></div>
+        <div class="rolagem-tabela">
+          <table>
+            <caption class="somente-leitor">Pedidos, produtos, situação e ações disponíveis</caption>
+            <thead>
+              <tr><th scope="col">Pedido</th><th scope="col">Produto</th><th scope="col">Situação</th><th scope="col">Porta</th><th scope="col">Ação</th></tr>
+            </thead>
+            <tbody id="pedidos"></tbody>
+          </table>
+        </div>
+      </section>
+      <section class="bloco" aria-labelledby="titulo-eventos">
+        <div class="titulo-secao"><h2 id="titulo-eventos">Eventos</h2></div>
+        <p class="legenda">Mais recentes primeiro. Os alertas ficam destacados.</p>
+        <ol id="eventos" class="lista-eventos"></ol>
+      </section>
+    </div>
+    <!-- Estes controles fazem o papel do hardware APENAS durante o teste local. -->
+    <section class="simulador" aria-labelledby="titulo-simulador">
+      <div class="titulo-secao"><h2 id="titulo-simulador">Bancada de simulação</h2><span class="etiqueta neutra">TESTE LOCAL</span></div>
+      <p>Após Depositar ou Recolher, simule abrir e fechar a porta indicada. Para testar a retirada do cliente, use “Código válido”.</p>
+      <div id="controles-simulacao" class="grade-portas"></div>
+      <p class="legenda">Abrir/fechar representam o sensor. Código válido representa a autorização do backend. Expirar antecipa o prazo do pedido.</p>
+    </section>
+    <noscript>Ative o JavaScript para exibir os dados e testar o painel.</noscript>
+  </main>
+  <footer class="container">Projeto Armário · Pessoa 3 · Atualização local a cada segundo</footer>
+  <!-- A ordem importa: primeiro os dados e regras fictícios, depois a interface que os utiliza. -->
+  <script src="simulador.js"></script>
+  <script src="painel.js"></script>
+</body>
+</html>

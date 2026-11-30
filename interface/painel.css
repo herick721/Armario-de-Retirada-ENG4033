@@ -1,0 +1,285 @@
+/* Aparência próxima à loja: creme, roxo e cartões com cantos arredondados. */
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: #f6f4ef;
+  color: #272633;
+  font-family: "Inter", "Arial", sans-serif;
+  line-height: 1.6;
+}
+.container {
+  width: min(1180px, 100% - 40px);
+  margin: 0 auto;
+}
+button {
+  font: inherit;
+  cursor: pointer;
+}
+button:focus-visible {
+  outline: 3px solid #7a58c0;
+  outline-offset: 4px;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.cabecalho, .abertura, .titulo-secao, .topo-porta, .caracteristica {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+}
+.cabecalho {
+  padding: 22px 0;
+  border-bottom: 1px solid #dedbd4;
+}
+.marca {
+  font-size: 30px;
+  font-weight: 800;
+  letter-spacing: -1px;
+}
+.marca span {
+  color: #6a49be;
+}
+.modo, .legenda {
+  font-size: 13px;
+  color: #5b5866;
+}
+.abertura {
+  padding: 32px 0 20px;
+}
+.sobretitulo {
+  color: #6343a1;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.6px;
+  margin: 0 0 8px;
+}
+h1 {
+  font-size: clamp(30px, 4vw, 42px);
+  line-height: 1.15;
+  letter-spacing: -1.5px;
+  margin: 0 0 12px;
+}
+h2 {
+  margin: 0;
+  font-size: 19px;
+}
+h3 {
+  margin: 0;
+  font-size: 22px;
+}
+p {
+  margin: 0 0 12px;
+}
+.abertura p:last-child {
+  margin-bottom: 0;
+  color: #5b5866;
+}
+.botao {
+  border: 1px solid #513288;
+  border-radius: 9px;
+  padding: 9px 13px;
+  background: #513288;
+  color: white;
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.leve {
+  color: #513288;
+  background: #f1eaf9;
+  border-color: #d8cceb;
+}
+button:hover:not(:disabled) {
+  filter: brightness(0.95);
+}
+.mensagem {
+  background: #eae3f5;
+  color: #47316f;
+  border-radius: 10px;
+  padding: 14px 18px;
+  margin-bottom: 28px;
+}
+.mensagem.erro {
+  background: #fff0df;
+  color: #7e451c;
+}
+.titulo-secao {
+  margin-bottom: 16px;
+}
+.grade-portas {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+.porta {
+  padding: 22px;
+  border: 1px solid #d7d9d5;
+  border-radius: 16px;
+  background: #fff;
+  border-left: 5px solid #719d87;
+}
+.porta.ocupada {
+  border-left-color: #8e72bd;
+}
+.porta.operando {
+  border-left-color: #c78a3c;
+}
+.topo-porta {
+  margin-bottom: 18px;
+}
+.etiqueta {
+  display: inline-block;
+  border-radius: 6px;
+  padding: 3px 9px;
+  font-size: 12px;
+  font-weight: 700;
+  background: #e4f0e8;
+  color: #28553d;
+}
+.etiqueta.roxa {
+  background: #ede5f8;
+  color: #553783;
+}
+.etiqueta.amarela {
+  background: #faecd7;
+  color: #805117;
+}
+.etiqueta.neutra {
+  background: #eeedf0;
+  color: #57505e;
+}
+.caracteristica {
+  padding: 7px 0;
+  font-size: 14px;
+  border-bottom: 1px solid #eeeae5;
+}
+.instrucao-porta {
+  color: #5b5866;
+  font-size: 14px;
+  margin: 15px 0 0;
+  min-height: 45px;
+}
+.colunas {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(260px, 1fr);
+  align-items: start;
+  gap: 22px;
+  margin-top: 28px;
+}
+.bloco {
+  background: white;
+  border: 1px solid #dedbd4;
+  border-radius: 16px;
+  padding: 22px;
+}
+.rolagem-tabela {
+  overflow-x: auto;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+th {
+  text-align: left;
+  color: #6b6373;
+  font-weight: 600;
+  padding: 0 10px 12px;
+  border-bottom: 1px solid #ddd5e5;
+}
+td {
+  padding: 17px 10px;
+  border-bottom: 1px solid #eeeae5;
+  vertical-align: middle;
+}
+td:first-child {
+  font-weight: 700;
+}
+.lista-eventos {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 390px;
+  overflow-y: auto;
+}
+.evento {
+  padding: 12px 0;
+  border-bottom: 1px solid #eeeae5;
+  font-size: 13px;
+}
+.evento.alerta {
+  background: #fff1df;
+  border-radius: 8px;
+  padding: 12px;
+  border-bottom-color: #eed4ae;
+}
+.evento time {
+  display: block;
+  color: #6b6373;
+  font-size: 11px;
+}
+.evento p {
+  margin: 3px 0 0;
+}
+.simulador {
+  margin: 28px 0;
+  padding: 22px;
+  border: 1px dashed #bdafce;
+  border-radius: 16px;
+  background: #f0ecf4;
+}
+.controle-porta {
+  padding: 16px;
+  background: #ffffffb3;
+  border-radius: 10px;
+}
+.controle-porta h3 {
+  font-size: 16px;
+  margin-bottom: 12px;
+}
+.botoes-simulacao {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.simulador > .legenda {
+  margin: 16px 0 0;
+}
+footer {
+  border-top: 1px solid #dedbd4;
+  padding: 20px 0;
+  color: #5b5866;
+  font-size: 13px;
+}
+.somente-leitor {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+/* Em telas menores a lista de eventos fica abaixo dos pedidos. */
+@media (max-width: 1000px) {
+  .colunas {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 650px) {
+  .grade-portas {
+    grid-template-columns: 1fr;
+  }
+  .abertura, .cabecalho, .titulo-secao {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .container {
+    width: calc(100% - 28px);
+  }
+  .bloco {
+    padding: 16px;
+  }
+}
