@@ -5,24 +5,74 @@ const listaEventos = document.getElementById("eventos");
 const areaControles = document.getElementById("controles-simulacao");
 const mensagem = document.getElementById("mensagem");
 const sincronizacao = document.getElementById("sincronizacao");
+const botaoReiniciar = document.getElementById("reiniciar");
+const botaoTeclado = document.getElementById("destravar-teclado");
+const bancada = document.querySelector(".simulador");
 let ultimaVersao = "";
 let atualizando = false;
 let executandoAcao = false;
 
-/* 2. Pontos de integração. Hoje chamam o simulador; depois chamam as rotas HTTP.
- * async permite que o restante do painel já use await para esperar uma resposta.
- * O formato de portas/pedidos/eventos deve ser combinado com a Pessoa 2.
+/* 2. Pontos de integração com o backend (rotas em docs/contratos.md).
+ * A senha do lojista é pedida pelo navegador ao abrir /painel e reenviada sozinha.
  */
+async function chamarApi(metodo, rota, corpo) {
+  const opcoes = { method: metodo, headers: {} };
+  if (corpo !== undefined) {
+    opcoes.headers["Content-Type"] = "application/json";
+    opcoes.body = JSON.stringify(corpo);
+  }
+  const resposta = await fetch(rota, opcoes);
+  const dados = await resposta.json().catch(function () { return {}; });
+  if (!resposta.ok) {
+    throw new Error(dados.detail || "Erro " + resposta.status);
+  }
+  return dados;
+}
+
 async function consultarDados() {
-  return obterDadosSimulados();
+  return chamarApi("GET", "/api/painel");
 }
 
 async function solicitarDeposito(pedidoId) {
-  return iniciarOperacaoSimulada(pedidoId, "DEPOSITO");
+  await chamarApi("POST", "/api/pedidos/" + encodeURIComponent(pedidoId) + "/depositar");
+  return "Porta destravada. Coloque o pedido e feche a porta.";
 }
 
 async function solicitarRecolhimento(pedidoId) {
-  return iniciarOperacaoSimulada(pedidoId, "RECOLHIMENTO");
+  await chamarApi("POST", "/api/pedidos/" + encodeURIComponent(pedidoId) + "/recolher");
+  return "Porta destravada. Retire o pedido vencido e feche a porta.";
+}
+
+async function solicitarCancelamento(pedidoId) {
+  await chamarApi("POST", "/api/pedidos/" + encodeURIComponent(pedidoId) + "/cancelar");
+  return "Pedido cancelado. Estorno simulado.";
+}
+
+/* Bancada: só existe com o backend em modo --fake. Faz o papel do Arduino. */
+async function simularSensor(portaId, aberta) {
+  const linha = "DOOR " + portaId + (aberta ? " OPEN" : " CLOSED");
+  await chamarApi("POST", "/api/demo/linha", { linha: linha });
+  return "Sensor simulado: " + linha;
+}
+
+async function simularCodigoValido(portaId) {
+  await chamarApi("POST", "/api/demo/portas/" + portaId + "/retirar");
+  return "Código aceito. Porta " + portaId + " destravada para o cliente.";
+}
+
+async function simularExpiracao(portaId) {
+  await chamarApi("POST", "/api/demo/portas/" + portaId + "/expirar");
+  return "Prazo do pedido da porta " + portaId + " encerrado.";
+}
+
+async function reiniciarSimulacao() {
+  await chamarApi("POST", "/api/demo/reiniciar");
+  return "Demonstração reiniciada.";
+}
+
+async function destravarTeclado() {
+  await chamarApi("POST", "/api/teclado/destravar");
+  return "Teclado liberado.";
 }
 
 /* 3. Construção da tela. textContent insere texto, sem interpretar HTML dos dados. */
@@ -63,7 +113,10 @@ function instrucaoPorta(porta) {
     return "Feche a porta. Uma porta aberta fica indisponível para novo depósito.";
   }
   if (porta.estado === "LIVRE") {
-    return "Disponível. O sistema escolhe esta porta quando houver um depósito.";
+    return "Disponível. A próxima compra ou o primeiro da fila fica com esta porta.";
+  }
+  if (porta.estado === "RESERVADA") {
+    return "Reservada para o pedido indicado. Já no armário, clique em Depositar.";
   }
   return "Contém o pedido indicado. Consulte a situação na tabela de pedidos.";
 }
@@ -74,9 +127,9 @@ function desenharPortas(portas) {
     let classe = "porta";
     let ocupacao = "Livre";
     let cor = "etiqueta";
-    if (porta.estado === "OCUPADA") {
+    if (porta.estado === "OCUPADA" || porta.estado === "RESERVADA") {
       classe += " ocupada";
-      ocupacao = "Ocupada";
+      ocupacao = porta.estado === "OCUPADA" ? "Ocupada" : "Reservada";
       cor += " roxa";
     }
     if (porta.operacao !== null) {
@@ -110,11 +163,16 @@ function desenharPortas(portas) {
 function desenharPedidos(pedidos, portas) {
   corpoPedidos.replaceChildren();
   const nomesStatus = {
-    PAGO: "Aguardando depósito",
-    DEPOSITADO: "Pronto para retirada",
-    EXPIRADO: "Expirado",
+    NA_FILA: "Na fila",
+    RESERVADO: "Aguardando depósito",
+    DEPOSITANDO: "Depositando",
+    PRONTO: "Pronto para retirada",
+    RETIRANDO: "Cliente retirando",
     RETIRADO: "Retirado",
+    EXPIRADO: "Expirado",
+    RECOLHENDO: "Recolhendo",
     DEVOLVIDO: "Recolhido pelo lojista",
+    CANCELADO: "Cancelado",
   };
   pedidos.forEach(function (pedido) {
     const linha = document.createElement("tr");
@@ -123,7 +181,13 @@ function desenharPedidos(pedidos, portas) {
     const portaEmOperacao = portas.find(function (porta) {
       return porta.operacao !== null && porta.operacao.pedido_id === pedido.id;
     });
-    let textoStatus = nomesStatus[pedido.status];
+    let textoStatus = nomesStatus[pedido.status] || pedido.status;
+    if (pedido.posicao_fila !== null) {
+      textoStatus += " (" + pedido.posicao_fila + "º)";
+    }
+    if (pedido.deposito_atrasado) {
+      textoStatus += " · atrasado";
+    }
     let textoPorta = "—";
     if (pedido.porta_id !== null) {
       textoPorta = String(pedido.porta_id);
@@ -136,8 +200,11 @@ function desenharPedidos(pedidos, portas) {
     const celulaAcao = document.createElement("td");
     if (portaEmOperacao) {
       celulaAcao.textContent = "Aguarde o fechamento";
-    } else if (pedido.status === "PAGO") {
-      celulaAcao.append(criarBotao("Depositar", "depositar", pedido.id));
+    } else if (pedido.status === "RESERVADO") {
+      celulaAcao.append(criarBotao("Depositar", "depositar", pedido.id), " ",
+        criarBotao("Cancelar", "cancelar", pedido.id));
+    } else if (pedido.status === "NA_FILA") {
+      celulaAcao.append(criarBotao("Cancelar", "cancelar", pedido.id));
     } else if (pedido.status === "EXPIRADO") {
       celulaAcao.append(criarBotao("Recolher", "recolher", pedido.id));
     } else {
@@ -153,7 +220,7 @@ function desenharEventos(eventos) {
   // slice limita apenas a exibição aos 12 mais recentes; a base continua com o histórico.
   eventos.slice(0, 12).forEach(function (evento) {
     let classe = "evento";
-    if (evento.tipo === "ALERTA") {
+    if (evento.nivel === "alerta") {
       classe += " alerta";
     }
     const item = criarTexto("li", "", classe);
@@ -175,7 +242,7 @@ function desenharControles(portas, pedidos) {
       return item.id === porta.pedido_id;
     });
     let podeTestarPedido = false;
-    if (pedido && pedido.status === "DEPOSITADO" && porta.operacao === null) {
+    if (pedido && pedido.status === "PRONTO" && porta.operacao === null) {
       podeTestarPedido = true;
     }
     botoes.append(
@@ -197,7 +264,9 @@ async function atualizarPainel() {
   atualizando = true;
   try {
     const dados = await consultarDados();
-    const versao = JSON.stringify(dados);
+    // o contador de bloqueio muda a cada segundo: fora da comparação para não redesenhar à toa
+    const versao = JSON.stringify([dados.portas, dados.pedidos, dados.eventos, dados.demo,
+      dados.teclado_bloqueado_por > 0]);
     if (versao !== ultimaVersao) {
       // Guarda o foco de um botão antes de substituir os elementos da tela.
       const ativo = document.activeElement;
@@ -207,6 +276,9 @@ async function atualizarPainel() {
       desenharPedidos(dados.pedidos, dados.portas);
       desenharEventos(dados.eventos);
       desenharControles(dados.portas, dados.pedidos);
+      bancada.hidden = !dados.demo;
+      botaoReiniciar.hidden = !dados.demo;
+      botaoTeclado.hidden = dados.teclado_bloqueado_por === 0;
       ultimaVersao = versao;
       if (acaoAtiva) {
         const substituto = document.querySelector('[data-acao="' + acaoAtiva + '"][data-id="' + idAtivo + '"]');
@@ -215,7 +287,7 @@ async function atualizarPainel() {
         }
       }
     }
-    sincronizacao.textContent = "Consulta local · " + new Date().toLocaleTimeString("pt-BR");
+    sincronizacao.textContent = "Atualizado · " + new Date().toLocaleTimeString("pt-BR");
   } catch (erro) {
     mostrarMensagem("Falha ao atualizar o painel. " + erro.message, true);
   } finally {
@@ -240,16 +312,20 @@ async function executarAcao(acao, id) {
       resultado = await solicitarDeposito(id);
     } else if (acao === "recolher") {
       resultado = await solicitarRecolhimento(id);
+    } else if (acao === "cancelar") {
+      resultado = await solicitarCancelamento(id);
     } else if (acao === "abrir") {
-      resultado = simularSensor(id, true);
+      resultado = await simularSensor(id, true);
     } else if (acao === "fechar") {
-      resultado = simularSensor(id, false);
+      resultado = await simularSensor(id, false);
     } else if (acao === "retirar") {
-      resultado = simularCodigoValido(id);
+      resultado = await simularCodigoValido(id);
     } else if (acao === "expirar") {
-      resultado = simularExpiracao(id);
+      resultado = await simularExpiracao(id);
     } else if (acao === "reiniciar") {
-      resultado = reiniciarSimulacao();
+      resultado = await reiniciarSimulacao();
+    } else if (acao === "teclado") {
+      resultado = await destravarTeclado();
     } else {
       throw new Error("Ação desconhecida.");
     }
@@ -265,13 +341,17 @@ async function executarAcao(acao, id) {
 document.addEventListener("click", function (evento) {
   const botao = evento.target.closest("button[data-acao]");
   if (botao && !botao.disabled) {
-    // dataset sempre retorna texto. Number converte o id para o número usado na base fictícia.
-    executarAcao(botao.dataset.acao, Number(botao.dataset.id));
+    // dataset sempre retorna texto: o id do pedido é texto (ex.: a3f9c1d2e4b5) e o da porta, um número.
+    executarAcao(botao.dataset.acao, botao.dataset.id);
   }
 });
 
-document.getElementById("reiniciar").addEventListener("click", function () {
+botaoReiniciar.addEventListener("click", function () {
   executarAcao("reiniciar", 0);
+});
+
+botaoTeclado.addEventListener("click", function () {
+  executarAcao("teclado", 0);
 });
 
 atualizarPainel();

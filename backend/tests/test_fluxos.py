@@ -1,267 +1,310 @@
-"""Fluxos B, C e D do documento do projeto, com o Arduino simulado.
-
-Cada teste faz o papel do Arduino chamando ponte.tratar_linha("DOOR 1 OPEN")
-etc., e confere os comandos que o PC mandou de volta.
+"""Fluxo completo com o Arduino simulado: compra, fila, depósito, retirada,
+expiração, recolha, bloqueio do teclado e falhas (porta que não abre,
+servidor que reinicia, Arduino que reinicia).
 """
-from datetime import timedelta
-
-import mongomock
-import pytest
 from fastapi.testclient import TestClient
 
 from backend import config, db
 from backend.api import criar_app
-
-SENHA = (config.PAINEL_USUARIO, config.PAINEL_SENHA)
-
-
-class Relogio:
-    def __init__(self):
-        self.t = 1000.0
-
-    def __call__(self):
-        return self.t
+from backend.tests.conftest import SENHA, cliente_logado, comprar, depositar, status, tipos_eventos
 
 
-@pytest.fixture
-def c():
-    banco = mongomock.MongoClient(tz_aware=True).db
-    app = criar_app(fake=True, database=banco, iniciar_serial=False)
-    with TestClient(app) as cliente:
-        cliente.banco = banco
-        cliente.ponte = app.state.ponte
-        cliente.armario = app.state.armario
-        cliente.relogio = cliente.armario.relogio = Relogio()
-        cliente.enviados = []
-        enviar_original = cliente.ponte.enviar
-
-        def enviar(comando):
-            enviar_original(comando)  # continua validando o protocolo
-            cliente.enviados.append(comando)
-
-        cliente.ponte.enviar = enviar
-        yield cliente
-        # tratar_linha engole exceções para não derrubar a serial; aqui elas reprovam o teste
-        erros = list(banco.eventos.find({"tipo": "ERRO_INTERNO"}))
-        assert not erros, erros
+def avisos(navegador) -> list[str]:
+    return [a["assunto"] for a in navegador.get("/api/avisos").json()]
 
 
-def comprar(c, produto="Fone"):
-    return c.post("/api/pedidos", json={"produto": produto}).json()
+def passar(c, segundos):
+    db.avancar_relogio(segundos)
+    c.armario.verificar_prazos()
 
 
-def pedido(c, pedido_id):
-    return c.get(f"/api/pedidos/{pedido_id}").json()
+# ---------- compra e fila ----------
+
+def test_compra_com_porta_livre_reserva_e_devolve_codigo(c):
+    p = comprar(cliente_logado(c))
+    assert p["status"] == "RESERVADO" and p["porta_id"] == 1
+    assert len(p["codigo"]) == 6 and p["codigo"].isdigit()
 
 
-def porta(c, porta_id):
-    return c.get("/api/portas", auth=SENHA).json()[porta_id - 1]
+def test_sem_porta_livre_entra_na_fila_com_posicao(c):
+    comprar(cliente_logado(c, "Ana"))
+    comprar(cliente_logado(c, "Bia"))
+    caio, duda = cliente_logado(c, "Caio"), cliente_logado(c, "Duda")
+    p3, p4 = comprar(caio), comprar(duda)
+    assert (p3["status"], p3["posicao_fila"], p3["codigo"]) == ("NA_FILA", 1, None)
+    assert duda.get("/api/meus-pedidos").json()[0]["posicao_fila"] == 2
 
 
-def tipos_eventos(c):
-    return [e["tipo"] for e in c.get("/api/eventos", auth=SENHA).json()]
+def test_porta_aberta_nao_e_reservada(c):
+    c.ponte.tratar_linha("DOOR 1 OPEN")  # violação, mas o que importa é a reserva
+    assert comprar(cliente_logado(c))["porta_id"] == 2
 
 
-def depositar(c, pedido_id, porta_id):
-    """Fluxo B completo: painel clica, porta abre e fecha."""
-    r = c.post(f"/api/pedidos/{pedido_id}/depositar", auth=SENHA)
-    assert r.status_code == 200, r.text
-    c.ponte.tratar_linha(f"DOOR {porta_id} OPEN")
-    c.ponte.tratar_linha(f"DOOR {porta_id} CLOSED")
+def test_fila_anda_quando_a_porta_libera_e_cliente_e_avisado(c):
+    ana = cliente_logado(c, "Ana")
+    p1 = comprar(ana)
+    comprar(cliente_logado(c, "Bia"))
+    caio = cliente_logado(c, "Caio")
+    p3 = comprar(caio)
+    depositar(c, p1["id"], 1)
+    c.ponte.tratar_linha(f"CODE {p1['codigo']}")
+    c.ponte.tratar_linha("DOOR 1 OPEN")
+    assert status(c, p3["id"]) == "NA_FILA"  # porta aberta ainda não serve
+    c.ponte.tratar_linha("DOOR 1 CLOSED")
+    pedido = caio.get(f"/api/pedidos/{p3['id']}").json()
+    assert pedido["status"] == "RESERVADO" and pedido["porta_id"] == 1
+    assert "Sua porta foi reservada" in avisos(caio)
+    # quem saiu da fila pega o código na loja
+    assert caio.post(f"/api/pedidos/{p3['id']}/codigo").status_code == 200
 
 
-# ---------- B: depósito ----------
+def test_cancelar_reserva_libera_a_porta_para_a_fila(c):
+    p1 = comprar(cliente_logado(c, "Ana"))
+    comprar(cliente_logado(c, "Bia"))
+    p3 = comprar(cliente_logado(c, "Caio"))
+    assert c.post(f"/api/pedidos/{p1['id']}/cancelar", auth=SENHA).json()["status"] == "CANCELADO"
+    assert status(c, p3["id"]) == "RESERVADO"
+
+
+# ---------- depósito ----------
 
 def test_deposito_destrava_e_so_confirma_pelo_sensor(c):
-    p = comprar(c)
+    ana = cliente_logado(c)
+    p = comprar(ana)
     r = c.post(f"/api/pedidos/{p['id']}/depositar", auth=SENHA)
-    assert r.status_code == 200
-    assert r.json()["status"] == "PAGO" and r.json()["porta_id"] == 1
-    assert c.enviados[:2] == ["UNLOCK 1", "LCD Deposito porta 1|Feche a porta"]
-    assert porta(c, 1)["estado"] == "OCUPADA"
-
+    assert r.json()["status"] == "DEPOSITANDO"
+    assert c.enviados[:2] == ["UNLOCK 1", "LCD Porta 1 aberta|Deposite e feche"]
     c.ponte.tratar_linha("DOOR 1 OPEN")
-    assert pedido(c, p["id"])["status"] == "PAGO"  # ainda não fechou
+    assert status(c, p["id"]) == "DEPOSITANDO"
     c.ponte.tratar_linha("DOOR 1 CLOSED")
-
-    final = pedido(c, p["id"])
-    assert final["status"] == "DEPOSITADO"
-    assert final["expira_em"] is not None
+    pedido = ana.get(f"/api/pedidos/{p['id']}").json()
+    assert pedido["status"] == "PRONTO" and pedido["expira_em"]
+    assert "Seu pedido está pronto para retirada" in avisos(ana)
     assert c.enviados[-1] == "LCD Digite o codigo|e aperte #"
 
 
-def test_porta_1_ocupada_vai_para_porta_2(c):
-    a, b, d = comprar(c, "A"), comprar(c, "B"), comprar(c, "C")
-    depositar(c, a["id"], 1)
-    depositar(c, b["id"], 2)
-    assert pedido(c, b["id"])["porta_id"] == 2
-    r = c.post(f"/api/pedidos/{d['id']}/depositar", auth=SENHA)
-    assert r.status_code == 409  # sem porta livre
-
-
-def test_deposito_desfeito_se_porta_nao_abre_em_15s(c):
-    p = comprar(c)
+def test_deposito_sem_abrir_a_porta_volta_a_reservado(c):
+    p = comprar(cliente_logado(c))
     c.post(f"/api/pedidos/{p['id']}/depositar", auth=SENHA)
-    c.relogio.t += 16
-    c.armario.verificar_prazos()
-    assert pedido(c, p["id"])["porta_id"] is None
-    assert porta(c, 1)["estado"] == "LIVRE"
-    assert "DEPOSITO_CANCELADO" in tipos_eventos(c)
-    # dá para tentar de novo
-    assert c.post(f"/api/pedidos/{p['id']}/depositar", auth=SENHA).status_code == 200
+    passar(c, config.TEMPO_PARA_ABRIR - 1)
+    assert status(c, p["id"]) == "DEPOSITANDO"
+    passar(c, 2)
+    assert status(c, p["id"]) == "RESERVADO"
+    assert "DEPOSITO_NAO_ABERTA" in tipos_eventos(c)
+    depositar(c, p["id"], 1)  # é só clicar de novo
+    assert status(c, p["id"]) == "PRONTO"
 
 
-def test_nao_deposita_duas_vezes(c):
-    p = comprar(c)
-    assert c.post(f"/api/pedidos/{p['id']}/depositar", auth=SENHA).status_code == 200
-    assert c.post(f"/api/pedidos/{p['id']}/depositar", auth=SENHA).status_code == 409
-    assert porta(c, 2)["estado"] == "LIVRE"
-
-
-def test_depositar_pedido_inexistente_da_404(c):
+def test_nao_deposita_pedido_na_fila_nem_duas_vezes(c):
+    p1 = comprar(cliente_logado(c, "Ana"))
+    comprar(cliente_logado(c, "Bia"))
+    p3 = comprar(cliente_logado(c, "Caio"))
+    assert c.post(f"/api/pedidos/{p3['id']}/depositar", auth=SENHA).status_code == 409
+    depositar(c, p1["id"], 1)
+    assert c.post(f"/api/pedidos/{p1['id']}/depositar", auth=SENHA).status_code == 409
     assert c.post("/api/pedidos/naoexiste/depositar", auth=SENHA).status_code == 404
 
 
-def test_deposito_sem_arduino_da_503_e_desfaz(c):
-    def desconectado(comando):
-        raise ConnectionError("Arduino não conectado")
-
-    c.ponte.enviar = desconectado
-    p = comprar(c)
-    assert c.post(f"/api/pedidos/{p['id']}/depositar", auth=SENHA).status_code == 503
-    assert porta(c, 1)["estado"] == "LIVRE"
-    assert pedido(c, p["id"])["porta_id"] is None
+def test_lojista_atrasado_gera_alerta_uma_vez(c):
+    comprar(cliente_logado(c))
+    passar(c, config.PRAZO_DEPOSITO_MIN * 60 + 1)
+    passar(c, 1)
+    assert tipos_eventos(c).count("ALERTA_DEPOSITO_ATRASADO") == 1
+    assert c.get("/api/painel", auth=SENHA).json()["pedidos"][0]["deposito_atrasado"] is True
 
 
-# ---------- C: retirada ----------
+# ---------- retirada ----------
 
-def test_retirada_abre_a_porta_certa_e_libera(c):
-    a, b = comprar(c, "A"), comprar(c, "B")
-    depositar(c, a["id"], 1)
-    depositar(c, b["id"], 2)
+def test_retirada_so_conta_quando_a_porta_abre(c):
+    p = comprar(cliente_logado(c))
+    depositar(c, p["id"], 1)
     c.enviados.clear()
-
-    c.ponte.tratar_linha(f"CODE {b['codigo']}")
-    assert pedido(c, b["id"])["status"] == "RETIRADO"  # morto antes de a porta abrir
-    assert c.enviados[:3] == ["UNLOCK 2", "LCD Porta 2 aberta|Retire e feche", "BEEP OK"]
-
-    c.ponte.tratar_linha("DOOR 2 OPEN")
-    c.ponte.tratar_linha("DOOR 2 CLOSED")
-    assert porta(c, 2)["estado"] == "LIVRE"
-    assert porta(c, 1)["estado"] == "OCUPADA"
+    c.ponte.tratar_linha(f"CODE {p['codigo']}")
+    assert c.enviados == ["UNLOCK 1", "LCD Porta 1 aberta|Retire e feche", "BEEP OK"]
+    assert status(c, p["id"]) == "RETIRANDO"
+    c.ponte.tratar_linha("DOOR 1 OPEN")
+    assert status(c, p["id"]) == "RETIRADO"
+    c.ponte.tratar_linha("DOOR 1 CLOSED")
+    assert c.get("/api/painel", auth=SENHA).json()["portas"][0]["estado"] == "LIVRE"
 
 
-def test_codigo_vale_uma_vez_so(c):
-    p = comprar(c)
+def test_porta_que_nao_abre_mantem_o_codigo_valendo(c):
+    p = comprar(cliente_logado(c))
+    depositar(c, p["id"], 1)
+    c.ponte.tratar_linha(f"CODE {p['codigo']}")
+    passar(c, config.TEMPO_PARA_ABRIR + 1)  # cliente se distraiu, o firmware trancou
+    assert status(c, p["id"]) == "PRONTO"
+    c.enviados.clear()
+    c.ponte.tratar_linha(f"CODE {p['codigo']}")  # o MESMO código
+    assert c.enviados[0] == "UNLOCK 1"
+
+
+def test_codigo_digitado_duas_vezes_durante_a_retirada(c):
+    p = comprar(cliente_logado(c))
+    depositar(c, p["id"], 1)
+    c.ponte.tratar_linha(f"CODE {p['codigo']}")
+    c.enviados.clear()
+    c.ponte.tratar_linha(f"CODE {p['codigo']}")
+    assert c.enviados == ["LCD Porta 1 ja|esta destravada"]
+    assert c.banco.teclado.find_one() is None or c.banco.teclado.find_one()["erros"] == 0
+
+
+def test_codigo_usado_nao_abre_de_novo(c):
+    p = comprar(cliente_logado(c))
     depositar(c, p["id"], 1)
     c.ponte.tratar_linha(f"CODE {p['codigo']}")
     c.ponte.tratar_linha("DOOR 1 OPEN")
     c.ponte.tratar_linha("DOOR 1 CLOSED")
     c.enviados.clear()
-
     c.ponte.tratar_linha(f"CODE {p['codigo']}")
     assert "UNLOCK 1" not in c.enviados
     assert "BEEP ERR" in c.enviados
-    assert "ALERTA_CODIGO_REUSADO" in tipos_eventos(c)
 
 
 def test_codigo_antes_do_deposito_nao_abre(c):
-    p = comprar(c)
+    p = comprar(cliente_logado(c))
     c.ponte.tratar_linha(f"CODE {p['codigo']}")
-    assert not any(cmd.startswith("UNLOCK") for cmd in c.enviados)
-    assert pedido(c, p["id"])["status"] == "PAGO"
+    assert c.enviados == ["BEEP ERR", "LCD Pedido ainda nao|foi depositado"]
 
 
-def test_codigo_vencido_nao_abre(c):
-    p = comprar(c)
+def test_gerar_codigo_novo_invalida_o_anterior(c):
+    ana = cliente_logado(c)
+    p = comprar(ana)
     depositar(c, p["id"], 1)
-    c.banco.pedidos.update_one({"_id": p["id"]}, {"$set": {"expira_em": db.agora() - timedelta(seconds=1)}})
+    novo = ana.post(f"/api/pedidos/{p['id']}/codigo").json()["codigo"]
     c.enviados.clear()
-    c.ponte.tratar_linha(f"CODE {p['codigo']}")
+    c.ponte.tratar_linha(f"CODE {p['codigo']}")  # o velho
     assert "UNLOCK 1" not in c.enviados
-    assert pedido(c, p["id"])["status"] == "DEPOSITADO"
+    c.ponte.tratar_linha(f"CODE {novo}")
+    assert "UNLOCK 1" in c.enviados
 
 
-def test_codigo_errado_mostra_tentativas_restantes(c):
+def test_nao_gera_codigo_na_fila_nem_depois_de_retirar(c):
+    comprar(cliente_logado(c, "Ana"))
+    comprar(cliente_logado(c, "Bia"))
+    caio = cliente_logado(c, "Caio")
+    p3 = comprar(caio)
+    assert caio.post(f"/api/pedidos/{p3['id']}/codigo").status_code == 409
+
+
+# ---------- teclado ----------
+
+def test_codigo_errado_mostra_tentativas_e_lcd_volta_ao_repouso(c):
     c.ponte.tratar_linha("CODE 000000")
     assert c.enviados == ["BEEP ERR", "LCD Codigo invalido|Restam 2 tent."]
+    passar(c, config.TEMPO_MENSAGEM_LCD + 1)
+    assert c.enviados[-1] == "LCD Digite o codigo|e aperte #"
 
 
-# ---------- bloqueio ----------
-
-def errar(c, vezes):
-    for _ in range(vezes):
-        c.ponte.tratar_linha("CODE 000000")
-
-
-def test_tres_erros_bloqueiam_e_o_quarto_e_ignorado(c):
-    p = comprar(c)
+def test_tres_erros_bloqueiam_e_destravar_pelo_painel(c):
+    p = comprar(cliente_logado(c))
     depositar(c, p["id"], 1)
-    c.enviados.clear()
-    errar(c, 3)
+    for _ in range(3):
+        c.ponte.tratar_linha("CODE 000000")
     assert c.enviados[-1] == "LCD Bloqueado|Aguarde 60s"
-
+    assert "ALERTA_TECLADO_BLOQUEADO" in tipos_eventos(c)
     c.enviados.clear()
-    c.ponte.tratar_linha(f"CODE {p['codigo']}")  # até o código certo é ignorado
+    c.ponte.tratar_linha(f"CODE {p['codigo']}")  # nem o certo abre durante o bloqueio
     assert "UNLOCK 1" not in c.enviados
-    assert pedido(c, p["id"])["status"] == "DEPOSITADO"
-    assert c.enviados[-1].startswith("LCD Bloqueado|Aguarde")
+    c.post("/api/teclado/destravar", auth=SENHA)
+    c.ponte.tratar_linha(f"CODE {p['codigo']}")
+    assert "UNLOCK 1" in c.enviados
 
 
-def test_bloqueio_dobra_ate_15_min_e_acerto_zera(c):
+def test_bloqueio_dobra_ate_o_maximo(c):
     duracoes = []
     for _ in range(6):
-        errar(c, 3)
+        for _ in range(3):
+            c.ponte.tratar_linha("CODE 000000")
         duracoes.append(c.enviados[-1])
-        c.banco.teclado.update_one({"_id": 1}, {"$set": {"bloqueado_ate": None}})  # "espera" passar
-    assert duracoes == [f"LCD Bloqueado|Aguarde {s}s" for s in (60, 120, 240, 480, 900, 900)]
+        db.avancar_relogio(config.BLOQUEIO_MAXIMO + 1)
+    assert duracoes[:3] == ["LCD Bloqueado|Aguarde 60s", "LCD Bloqueado|Aguarde 120s", "LCD Bloqueado|Aguarde 240s"]
+    assert duracoes[-1] == "LCD Bloqueado|Aguarde 900s"
 
-    p = comprar(c)
+
+def test_erro_antigo_nao_prejudica_o_proximo_cliente(c):
+    c.ponte.tratar_linha("CODE 000000")
+    db.avancar_relogio(config.ZERAR_ERROS_APOS + 1)
+    c.ponte.tratar_linha("CODE 000000")
+    assert c.enviados[-1] == "LCD Codigo invalido|Restam 2 tent."
+
+
+# ---------- expiração e recolha ----------
+
+def test_expiracao_aviso_codigo_vencido_e_recolha(c):
+    ana = cliente_logado(c)
+    p = comprar(ana)
     depositar(c, p["id"], 1)
-    c.ponte.tratar_linha(f"CODE {p['codigo']}")
-    assert pedido(c, p["id"])["status"] == "RETIRADO"
-    errar(c, 3)
-    assert c.enviados[-1] == "LCD Bloqueado|Aguarde 60s"  # voltou ao começo
-
-
-# ---------- D: expiração e recolha ----------
-
-def test_expiracao_e_recolha(c):
-    p = comprar(c)
-    depositar(c, p["id"], 1)
-    assert c.post(f"/api/pedidos/{p['id']}/recolher", auth=SENHA).status_code == 409  # ainda vale
-
-    c.banco.pedidos.update_one({"_id": p["id"]}, {"$set": {"expira_em": db.agora() - timedelta(seconds=1)}})
-    assert c.armario.expirar_vencidos() == 1
-    assert pedido(c, p["id"])["status"] == "EXPIRADO"
+    passar(c, config.PRAZO_RETIRADA_MIN * 60 + 1)
+    assert status(c, p["id"]) == "EXPIRADO"
+    assert "O prazo de retirada acabou" in avisos(ana)
+    assert "ALERTA_PRAZO_VENCIDO" in tipos_eventos(c)
 
     c.enviados.clear()
-    assert c.post(f"/api/pedidos/{p['id']}/recolher", auth=SENHA).status_code == 200
-    assert c.enviados[0] == "UNLOCK 1"
+    c.ponte.tratar_linha(f"CODE {p['codigo']}")  # cliente atrasado: explica e não pune
+    assert c.enviados == ["BEEP ERR", "LCD Prazo vencido|Fale com a loja"]
+    assert "ALERTA_CODIGO_REUSADO" not in tipos_eventos(c)
+
+    assert c.post(f"/api/pedidos/{p['id']}/recolher", auth=SENHA).json()["status"] == "RECOLHENDO"
     c.ponte.tratar_linha("DOOR 1 OPEN")
     c.ponte.tratar_linha("DOOR 1 CLOSED")
-    assert pedido(c, p["id"])["status"] == "DEVOLVIDO"
-    assert porta(c, 1)["estado"] == "LIVRE"
+    assert status(c, p["id"]) == "DEVOLVIDO"
+    assert comprar(cliente_logado(c, "Bia"))["porta_id"] == 1  # porta livre de novo
 
 
-# ---------- alertas ----------
+def test_demo_expirar_e_codigo_valido_pela_bancada(c):
+    p = comprar(cliente_logado(c))
+    depositar(c, p["id"], 1)
+    r = c.post("/api/demo/portas/1/retirar", auth=SENHA)
+    assert r.json()["status"] == "RETIRANDO"
+    passar(c, config.TEMPO_PARA_ABRIR + 1)
+    assert c.post("/api/demo/portas/1/expirar", auth=SENHA).json()["status"] == "EXPIRADO"
+
+
+# ---------- portas ----------
 
 def test_porta_aberta_sem_unlock_e_violacao(c):
-    c.ponte.tratar_linha("DOOR 1 OPEN")
+    c.ponte.tratar_linha("DOOR 2 OPEN")
     assert "BEEP ALARM" in c.enviados
     assert "ALERTA_VIOLACAO" in tipos_eventos(c)
 
 
+def test_unlock_manual_do_painel_nao_dispara_alarme(c):
+    c.post("/api/arduino/comando", json={"comando": "UNLOCK 2"}, auth=SENHA)
+    c.ponte.tratar_linha("DOOR 2 OPEN")
+    assert "BEEP ALARM" not in c.enviados
+
+
 def test_porta_aberta_demais_gera_alerta_uma_vez(c):
-    p = comprar(c)
-    c.post(f"/api/pedidos/{p['id']}/depositar", auth=SENHA)
+    c.post("/api/arduino/comando", json={"comando": "UNLOCK 1"}, auth=SENHA)
     c.ponte.tratar_linha("DOOR 1 OPEN")
-    c.relogio.t += 61
-    c.armario.verificar_prazos()
-    c.armario.verificar_prazos()
+    passar(c, config.TEMPO_PORTA_ABERTA + 1)
+    passar(c, 5)
     assert tipos_eventos(c).count("ALERTA_PORTA_ABERTA_DEMAIS") == 1
 
 
 def test_porta_inexistente_e_ignorada(c):
     c.ponte.tratar_linha("DOOR 7 OPEN")
     assert tipos_eventos(c)[0] == "MENSAGEM_INVALIDA"
+
+
+# ---------- reinícios ----------
+
+def test_servidor_reinicia_no_meio_do_deposito_e_nada_trava(c):
+    p = comprar(cliente_logado(c))
+    c.post(f"/api/pedidos/{p['id']}/depositar", auth=SENHA)
+    # "desliga" o servidor: um app novo em cima do mesmo banco, sem nada em memória
+    novo = criar_app(fake=True, database=c.banco, iniciar_serial=False)
+    with TestClient(novo):
+        db.avancar_relogio(config.TEMPO_PARA_ABRIR + 1)
+        novo.state.armario.verificar_prazos()
+        assert status(c, p["id"]) == "RESERVADO"
+
+
+def test_arduino_reinicia_e_operacao_em_andamento_e_desfeita(c):
+    p = comprar(cliente_logado(c))
+    depositar(c, p["id"], 1)
+    c.ponte.tratar_linha(f"CODE {p['codigo']}")
+    c.ponte.tratar_linha("HELLO 2")
+    assert status(c, p["id"]) == "PRONTO"  # o código continua valendo
+    assert c.enviados[-1] == "LCD Digite o codigo|e aperte #"

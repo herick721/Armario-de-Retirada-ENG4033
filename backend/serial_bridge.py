@@ -25,7 +25,7 @@ INTERVALO_PING = 2  # segundos
 # Comandos que o PC pode mandar. Qualquer outra coisa é recusada antes de
 # chegar ao Arduino (ninguém injeta comando estranho pela API).
 _COMANDOS_VALIDOS = [
-    re.compile(r"UNLOCK [1-%d]" % db.NUM_PORTAS),
+    re.compile(r"UNLOCK [1-%d]" % config.NUM_PORTAS),
     re.compile(r"BEEP (OK|ERR|ALARM)"),
     re.compile(r"LCD [ -{}~]{0,16}\|[ -{}~]{0,16}"),  # ASCII imprimível sem '|', até 16 por linha
     re.compile(r"PING"),
@@ -38,6 +38,7 @@ def comando_valido(comando: str) -> bool:
 
 class SerialBridge:
     def __init__(self, fake: bool = False, porta: str = config.SERIAL_PORT):
+        # self.porta é a porta SERIAL (/dev/ttyACM0), não uma porta do armário
         self.armario = None  # quem decide o que fazer com cada mensagem (backend/armario.py)
         self.fake = fake
         self.porta = porta
@@ -65,16 +66,23 @@ class SerialBridge:
     def enviar(self, comando: str) -> None:
         if not comando_valido(comando):
             raise ValueError(f"comando fora do protocolo: {comando!r}")
+        if not self.fake:
+            with self._lock:
+                if not self._serial:
+                    raise ConnectionError("Arduino não conectado")
+                self._serial.write((comando + "\n").encode("ascii"))
+        # só registra depois de escrever: o histórico não mostra comando que falhou
         if comando != "PING":  # PING a cada 2 s poluiria o histórico e o terminal
             self._registrar("PC -> Arduino", comando)
             if self.fake:
                 print(f"[PC -> Arduino] {comando}", flush=True)
+
+    def disponivel(self) -> bool:
+        """Conectado E respondendo PING. Sem PONG por TEMPO_SEM_PONG s, o Arduino travou."""
         if self.fake:
-            return
-        with self._lock:
-            if not self._serial:
-                raise ConnectionError("Arduino não conectado")
-            self._serial.write((comando + "\n").encode("ascii"))
+            return True
+        return bool(self.conectado and self.ultimo_pong
+                    and time.time() - self.ultimo_pong <= config.TEMPO_SEM_PONG)
 
     # ---------- recebimento ----------
 
@@ -115,8 +123,9 @@ class SerialBridge:
     def status(self) -> dict:
         return {
             "modo": "fake" if self.fake else "serial",
-            "porta": None if self.fake else self.porta,
+            "porta_serial": None if self.fake else self.porta,
             "conectado": self.conectado,
+            "respondendo": self.disponivel(),
             "segundos_desde_ultimo_pong": (
                 round(time.time() - self.ultimo_pong, 1) if self.ultimo_pong else None
             ),
