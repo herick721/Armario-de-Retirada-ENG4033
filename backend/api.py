@@ -1,75 +1,120 @@
-"""Rotas da API REST (contrato 2: Interface <-> Backend).
+"""Rotas da API REST (contrato 2: Interface <-> Backend). Lista completa em docs/contratos.md.
 
-  POST /api/pedidos                 (loja, pública)  cria o pedido e devolve o código UMA vez
-  GET  /api/pedidos/{id}            (loja, pública)  status do pedido, sem o código
-  GET  /api/pedidos                 (painel, senha)  lista de pedidos
-  POST /api/pedidos/{id}/depositar  (painel, senha)  escolhe porta livre e destrava
-  POST /api/pedidos/{id}/recolher   (painel, senha)  destrava a porta de um pedido EXPIRADO
-  GET  /api/portas                  (painel, senha)  estado de cada porta
-  GET  /api/eventos                 (painel, senha)  últimos eventos e alertas
-  GET  /api/arduino                 (painel, senha)  status da ponte serial
-  POST /api/arduino/comando         (painel, senha)  manda um comando do protocolo ao Arduino (teste)
+Loja (cliente logado por cookie de sessão):
+  POST /api/contas, /api/login, /api/logout · GET /api/eu
+  GET  /api/produtos
+  POST /api/pedidos                 compra: reserva porta (e devolve o código) ou entra na fila
+  GET  /api/meus-pedidos            pedidos do cliente, com posição na fila
+  GET  /api/pedidos/{id}            um pedido do cliente
+  POST /api/pedidos/{id}/codigo     gera um código novo (o anterior para de valer)
+  GET  /api/avisos                  notificações recebidas
 
-Páginas (pasta interface/, servidas pelo próprio backend):
-  GET /loja    loja do cliente
-  GET /painel  painel do lojista (quando interface/painel.html existir)
+Painel (HTTP Basic, usuário do lojista):
+  GET  /api/painel                  portas + pedidos + eventos + Arduino numa resposta só
+  POST /api/pedidos/{id}/depositar | recolher | cancelar
+  POST /api/teclado/destravar
+  POST /api/arduino/comando         comando manual do protocolo (teste)
+
+Demo (só com --fake): POST /api/demo/linha, /api/demo/portas/{n}/retirar,
+  /api/demo/portas/{n}/expirar, /api/demo/reiniciar
 
 Documentação interativa gerada sozinha pelo FastAPI: http://localhost:8000/docs
 """
 import secrets
 from contextlib import asynccontextmanager
-from datetime import datetime
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi import Cookie, Depends, FastAPI, HTTPException, Response, status
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from backend import codigos, config, db, estados
-from backend.armario import Armario, OperacaoRecusada
-from backend.serial_bridge import SerialBridge
+from backend import catalogo, codigos, config, contas, db, estados
+from backend.armario import Armario, OperacaoRecusada, PedidoNaoEncontrado
+from backend.serial_bridge import SerialBridge, comando_valido
 from backend.tarefas import Tarefas
 
 PASTA_INTERFACE = Path(__file__).resolve().parent.parent / "interface"
+COOKIE = "sessao"
+TIPO_OPERACAO = {"DEPOSITANDO": "DEPÓSITO", "RETIRANDO": "RETIRADA", "RECOLHENDO": "RECOLHA"}
 
 
-# ---------- formatos de entrada e saída (o "contrato" em código) ----------
+# ---------- formatos de entrada ----------
+
+class NovaConta(BaseModel):
+    nome: str = Field(min_length=1, max_length=60)
+    email: str = Field(min_length=3, max_length=120)
+    senha: str = Field(min_length=1, max_length=200)
+
+
+class Login(BaseModel):
+    email: str = Field(max_length=120)
+    senha: str = Field(max_length=200)
+
 
 class NovoPedido(BaseModel):
-    produto: str = Field(min_length=1, max_length=60, examples=["Fone de ouvido"])
-
-
-class Pedido(BaseModel):
-    id: str
-    produto: str
-    status: str
-    porta_id: int | None
-    criado_em: datetime
-    expira_em: datetime | None
-
-
-class PedidoCriado(Pedido):
-    codigo: str = Field(description="Código de retirada. Só aparece nesta resposta.")
+    produto_id: str = Field(examples=["caneca"])
 
 
 class Comando(BaseModel):
     comando: str = Field(examples=["UNLOCK 1", "BEEP OK", "LCD Ola|Mundo"])
 
 
-def para_saida(doc: dict) -> dict:
-    """Converte o documento do Mongo para o formato público.
+class LinhaArduino(BaseModel):
+    linha: str = Field(max_length=40, examples=["DOOR 1 OPEN", "CODE 123456"])
 
-    Daqui para fora nunca sai o codigo_hmac.
-    """
+
+# ---------- formatos de saída ----------
+
+def para_cliente(doc: dict) -> dict:
+    """O que o cliente vê do próprio pedido. Daqui nunca sai o codigo_hmac."""
     return {
         "id": doc["_id"],
         "produto": doc["produto"],
+        "preco": doc.get("preco"),
         "status": doc["status"],
         "porta_id": doc.get("porta_id"),
+        "posicao_fila": db.posicao_na_fila(doc),
+        "local": config.LOCAL_ARMARIO,
         "criado_em": doc["criado_em"],
         "expira_em": doc.get("expira_em"),
+        "retirado_em": doc.get("retirado_em"),
+        "pode_gerar_codigo": doc["status"] in estados.PODE_GERAR_CODIGO,
+    }
+
+
+def para_painel(doc: dict) -> dict:
+    return {
+        "id": doc["_id"],
+        "produto": doc["produto"],
+        "preco": doc.get("preco"),
+        "cliente": doc.get("cliente_nome"),
+        "status": doc["status"],
+        "porta_id": doc.get("porta_id"),
+        "posicao_fila": db.posicao_na_fila(doc),
+        "criado_em": doc["criado_em"],
+        "prazo_deposito": doc.get("prazo_deposito"),
+        "deposito_atrasado": bool(doc.get("alertou_atraso")) and doc["status"] == "RESERVADO",
+        "expira_em": doc.get("expira_em"),
+    }
+
+
+def porta_para_painel(porta: dict) -> dict:
+    """Formato que o painel da Helena já esperava, com `operacao` dentro da porta."""
+    ocupante = db.pedido_na_porta(porta["_id"])
+    operacao = None
+    estado = "LIVRE"
+    if ocupante:
+        estado = "RESERVADA" if ocupante["status"] == "RESERVADO" else "OCUPADA"
+        if ocupante["status"] in estados.EM_OPERACAO:
+            operacao = {"tipo": TIPO_OPERACAO[ocupante["status"]], "pedido_id": ocupante["_id"], "alerta": False}
+    return {
+        "id": porta["_id"],
+        "estado": estado,
+        "aberta": porta["aberta"],
+        "pedido_id": ocupante["_id"] if ocupante else None,
+        "operacao": operacao,
     }
 
 
@@ -91,9 +136,27 @@ def exigir_lojista(cred: HTTPBasicCredentials = Depends(_basic)) -> None:
         )
 
 
+# ---------- sessão do cliente (cookie) ----------
+
+def cliente_logado(sessao: str | None = Cookie(default=None)) -> dict:
+    cliente = contas.cliente_da_sessao(sessao)
+    if cliente is None:
+        raise HTTPException(status_code=401, detail="entre na sua conta")
+    return cliente
+
+
+def _abrir_sessao(resposta: Response, cliente: dict) -> dict:
+    token = contas.abrir_sessao(cliente["_id"])
+    resposta.set_cookie(
+        COOKIE, token, max_age=config.DURACAO_SESSAO_DIAS * 86400,
+        httponly=True, samesite="lax", secure=config.COOKIE_SEGURO,
+    )
+    return {"nome": cliente["nome"], "email": cliente["_id"]}
+
+
 # ---------- aplicação ----------
 
-def criar_app(fake: bool = True, database=None, iniciar_serial: bool = True) -> FastAPI:
+def criar_app(fake: bool = False, database=None, iniciar_serial: bool = True) -> FastAPI:
     ponte = SerialBridge(fake=fake)
     armario = Armario(ponte)
     ponte.armario = armario
@@ -101,13 +164,11 @@ def criar_app(fake: bool = True, database=None, iniciar_serial: bool = True) -> 
 
     @asynccontextmanager
     async def ciclo_de_vida(app: FastAPI):
-        # roda uma vez quando o servidor sobe...
         db.conectar(database)
         if iniciar_serial:  # os testes desligam as threads e chamam tudo na mão
             ponte.iniciar()
             tarefas.iniciar()
         yield
-        # ...e uma vez quando ele desliga
         tarefas.parar()
         ponte.parar()
 
@@ -115,95 +176,168 @@ def criar_app(fake: bool = True, database=None, iniciar_serial: bool = True) -> 
     app.state.ponte = ponte
     app.state.armario = armario
 
-    # ----- loja (pública) -----
-
-    @app.post("/api/pedidos", response_model=PedidoCriado, status_code=status.HTTP_201_CREATED)
-    def criar_pedido(entrada: NovoPedido):
-        """Cria o pedido já pago (pagamento simulado) e devolve o código de retirada."""
-        codigo, codigo_hmac = codigos.gerar_codigo()
-        pedido = {
-            "_id": secrets.token_hex(6),  # id aleatório: não dá para chutar pedidos vizinhos
-            "produto": entrada.produto,
-            "status": estados.STATUS_INICIAL,
-            "codigo_hmac": codigo_hmac,
-            "porta_id": None,
-            "criado_em": db.agora(),
-            "expira_em": None,  # definido no depósito (48 h)
-        }
-        db.inserir_pedido(pedido)
-        db.registrar_evento("PEDIDO_CRIADO", entrada.produto, pedido_id=pedido["_id"])
-        return {**para_saida(pedido), "codigo": codigo}
-
-    @app.get("/api/pedidos/{pedido_id}", response_model=Pedido)
-    def ver_pedido(pedido_id: str):
-        pedido = db.buscar_pedido(pedido_id)
-        if pedido is None:
-            raise HTTPException(status_code=404, detail="pedido não encontrado")
-        return para_saida(pedido)
-
-    # ----- painel (com senha) -----
-
-    @app.get("/api/pedidos", response_model=list[Pedido], dependencies=[Depends(exigir_lojista)])
-    def listar_pedidos():
-        return [para_saida(p) for p in db.listar_pedidos()]
-
-    def operacao(funcao, pedido_id):
+    def executar(funcao, *args):
+        """Traduz as exceções do armário para HTTP."""
         try:
-            return para_saida(funcao(pedido_id))
-        except LookupError as erro:
+            return funcao(*args)
+        except PedidoNaoEncontrado as erro:
             raise HTTPException(status_code=404, detail=str(erro))
         except OperacaoRecusada as erro:
             raise HTTPException(status_code=409, detail=str(erro))
         except ConnectionError as erro:
             raise HTTPException(status_code=503, detail=str(erro))
 
-    @app.post("/api/pedidos/{pedido_id}/depositar", response_model=Pedido, dependencies=[Depends(exigir_lojista)])
-    def depositar(pedido_id: str):
-        """Reserva a primeira porta livre e destrava. O pedido só vira DEPOSITADO
-        quando o sensor avisar que a porta abriu e fechou (até lá, fica PAGO com porta_id)."""
-        return operacao(armario.depositar, pedido_id)
+    # ----- contas -----
 
-    @app.post("/api/pedidos/{pedido_id}/recolher", response_model=Pedido, dependencies=[Depends(exigir_lojista)])
+    @app.post("/api/contas", status_code=201)
+    def criar_conta(entrada: NovaConta, resposta: Response):
+        try:
+            cliente = contas.criar_conta(entrada.nome, entrada.email, entrada.senha)
+        except contas.ContaInvalida as erro:
+            raise HTTPException(status_code=400, detail=str(erro))
+        return _abrir_sessao(resposta, cliente)
+
+    @app.post("/api/login")
+    def login(entrada: Login, resposta: Response):
+        try:
+            cliente = contas.autenticar(entrada.email, entrada.senha)
+        except contas.MuitasTentativas as erro:
+            raise HTTPException(status_code=429, detail=str(erro))
+        except contas.ContaInvalida as erro:
+            raise HTTPException(status_code=401, detail=str(erro))
+        return _abrir_sessao(resposta, cliente)
+
+    @app.post("/api/logout")
+    def logout(resposta: Response, sessao: str | None = Cookie(default=None)):
+        contas.fechar_sessao(sessao)
+        resposta.delete_cookie(COOKIE)
+        return {"ok": True}
+
+    @app.get("/api/eu")
+    def eu(cliente: dict = Depends(cliente_logado)):
+        return {"nome": cliente["nome"], "email": cliente["_id"]}
+
+    # ----- loja -----
+
+    @app.get("/api/produtos")
+    def produtos():
+        return catalogo.listar()
+
+    @app.post("/api/pedidos", status_code=201)
+    def criar_pedido(entrada: NovoPedido, cliente: dict = Depends(cliente_logado)):
+        """Compra (pagamento simulado). Com porta livre: RESERVADO + código. Sem: NA_FILA."""
+        pedido, codigo = executar(armario.comprar, cliente, entrada.produto_id)
+        return {**para_cliente(pedido), "codigo": codigo}
+
+    @app.get("/api/meus-pedidos")
+    def meus_pedidos(cliente: dict = Depends(cliente_logado)):
+        return [para_cliente(p) for p in db.pedidos_do_cliente(cliente["_id"])]
+
+    def pedido_do_cliente(pedido_id: str, cliente: dict) -> dict:
+        pedido = db.buscar_pedido(pedido_id)
+        if pedido is None or pedido["cliente_email"] != cliente["_id"]:
+            raise HTTPException(status_code=404, detail="pedido não encontrado")
+        return pedido
+
+    @app.get("/api/pedidos/{pedido_id}")
+    def ver_pedido(pedido_id: str, cliente: dict = Depends(cliente_logado)):
+        return para_cliente(pedido_do_cliente(pedido_id, cliente))
+
+    @app.post("/api/pedidos/{pedido_id}/codigo")
+    def novo_codigo(pedido_id: str, cliente: dict = Depends(cliente_logado)):
+        """Gera um código novo. Só esta resposta tem o código; o banco guarda o HMAC."""
+        codigo = executar(armario.gerar_novo_codigo, pedido_id, cliente["_id"])
+        return {"codigo": codigo}
+
+    @app.get("/api/avisos")
+    def avisos(cliente: dict = Depends(cliente_logado)):
+        return db.notificacoes_de(cliente["_id"])
+
+    # ----- painel (com senha) -----
+
+    painel_auth = [Depends(exigir_lojista)]
+
+    @app.get("/api/painel", dependencies=painel_auth)
+    def painel_dados():
+        """Tudo que o painel desenha, do mesmo instante, numa requisição só."""
+        ativos = db.listar_pedidos({"status": {"$nin": estados.FINAIS}})
+        finalizados = db.listar_pedidos({"status": {"$in": estados.FINAIS}}, limite=10)
+        return {
+            "portas": [porta_para_painel(p) for p in db.listar_portas()],
+            "pedidos": [para_painel(p) for p in ativos + finalizados],
+            "eventos": db.listar_eventos(30),
+            "arduino": ponte.status(),
+            "teclado_bloqueado_por": codigos.segundos_de_bloqueio(),
+            "demo": fake,
+        }
+
+    @app.post("/api/pedidos/{pedido_id}/depositar", dependencies=painel_auth)
+    def depositar(pedido_id: str):
+        """Destrava a porta reservada. Vira PRONTO quando o sensor avisar que abriu e fechou."""
+        return para_painel(executar(armario.iniciar_deposito, pedido_id))
+
+    @app.post("/api/pedidos/{pedido_id}/recolher", dependencies=painel_auth)
     def recolher(pedido_id: str):
         """Destrava a porta de um pedido EXPIRADO. Vira DEVOLVIDO quando a porta abrir e fechar."""
-        return operacao(armario.recolher, pedido_id)
+        return para_painel(executar(armario.iniciar_recolha, pedido_id))
 
-    @app.get("/api/portas", dependencies=[Depends(exigir_lojista)])
-    def listar_portas():
-        return [
-            {"id": p["_id"], "estado": p["estado"], "aberta": p["aberta"], "pedido_id": p.get("pedido_id")}
-            for p in db.listar_portas()
-        ]
+    @app.post("/api/pedidos/{pedido_id}/cancelar", dependencies=painel_auth)
+    def cancelar(pedido_id: str):
+        return para_painel(executar(armario.cancelar, pedido_id))
 
-    @app.get("/api/eventos", dependencies=[Depends(exigir_lojista)])
-    def listar_eventos():
-        return db.listar_eventos()
+    @app.post("/api/teclado/destravar", dependencies=painel_auth)
+    def destravar_teclado():
+        armario.destravar_teclado()
+        return {"ok": True}
 
-    # ----- Arduino (com senha) -----
-
-    @app.get("/api/arduino", dependencies=[Depends(exigir_lojista)])
-    def status_arduino():
-        return {**ponte.status(), "operacoes_pendentes": armario.status(),
-                "teclado_bloqueado_por": codigos.segundos_de_bloqueio()}
-
-    @app.post("/api/arduino/comando", dependencies=[Depends(exigir_lojista)])
+    @app.post("/api/arduino/comando", dependencies=painel_auth)
     def enviar_comando(entrada: Comando):
-        """Rota de teste. O depósito e a retirada já mandam os comandos sozinhos."""
+        """Rota de teste. Um UNLOCK daqui não dispara alarme de violação por alguns segundos."""
+        if not comando_valido(entrada.comando):
+            raise HTTPException(status_code=400, detail="comando fora do protocolo")
+        if entrada.comando.startswith("UNLOCK "):
+            armario.unlock_manual(int(entrada.comando.split()[1]))
         try:
             ponte.enviar(entrada.comando)
-        except ValueError as erro:
-            raise HTTPException(status_code=400, detail=str(erro))
         except ConnectionError as erro:
             raise HTTPException(status_code=503, detail=str(erro))
         db.registrar_evento("COMANDO_MANUAL", entrada.comando)
         return {"enviado": entrada.comando}
+
+    # ----- demo (só no modo --fake) -----
+
+    def exigir_demo():
+        if not fake:
+            raise HTTPException(status_code=404, detail="só existe no modo --fake")
+
+    demo_auth = [Depends(exigir_lojista), Depends(exigir_demo)]
+
+    @app.post("/api/demo/linha", dependencies=demo_auth)
+    def demo_linha(entrada: LinhaArduino):
+        """Faz o papel do Arduino: a linha entra como se tivesse chegado pela serial."""
+        ponte.tratar_linha(entrada.linha)
+        return {"recebido": entrada.linha if not entrada.linha.upper().startswith("CODE") else "CODE ******"}
+
+    @app.post("/api/demo/portas/{porta_id}/retirar", dependencies=demo_auth)
+    def demo_retirar(porta_id: int):
+        return para_painel(executar(armario.demo_retirar, porta_id))
+
+    @app.post("/api/demo/portas/{porta_id}/expirar", dependencies=demo_auth)
+    def demo_expirar(porta_id: int):
+        return para_painel(executar(armario.demo_expirar, porta_id))
+
+    @app.post("/api/demo/reiniciar", dependencies=demo_auth)
+    def demo_reiniciar():
+        db.apagar_tudo()
+        db.registrar_evento("DEMO_REINICIADA", "banco da demonstração apagado (contas mantidas)")
+        return {"ok": True}
 
     # ----- páginas (interface/) -----
 
     def pagina(nome):
         arquivo = PASTA_INTERFACE / nome
         if not arquivo.is_file():
-            raise HTTPException(status_code=404, detail=f"interface/{nome} ainda não existe")
+            raise HTTPException(status_code=404, detail=f"interface/{nome} não existe")
         return FileResponse(arquivo)
 
     @app.get("/", include_in_schema=False)
@@ -214,9 +348,17 @@ def criar_app(fake: bool = True, database=None, iniciar_serial: bool = True) -> 
     def loja():
         return pagina("loja.html")
 
-    @app.get("/painel", include_in_schema=False)
+    @app.get("/painel", include_in_schema=False, dependencies=painel_auth)
     def painel():
+        # a senha é pedida já na página: o navegador guarda e reenvia nas chamadas da API
         return pagina("painel.html")
+
+    @app.get("/{arquivo}.{extensao}", include_in_schema=False)
+    def arquivo_interface(arquivo: str, extensao: str):
+        """CSS e JS que as páginas carregam (painel.css, painel.js, loja.js)."""
+        if extensao not in ("css", "js") or "/" in arquivo or arquivo.startswith("."):
+            raise HTTPException(status_code=404)
+        return pagina(f"{arquivo}.{extensao}")
 
     if (PASTA_INTERFACE / "imagens").is_dir():
         app.mount("/imagens", StaticFiles(directory=PASTA_INTERFACE / "imagens"), name="imagens")
