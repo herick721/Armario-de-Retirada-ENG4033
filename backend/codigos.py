@@ -1,24 +1,23 @@
 """Geração e proteção dos códigos de retirada.
 
-Regras do documento do projeto (seção Segurança):
+Regras (seção Segurança do documento do projeto):
   - gerar com `secrets` (aleatório criptográfico), NUNCA com `random`;
   - guardar no banco só o HMAC(SECRET_KEY, código), nunca o código;
   - gerar de novo se colidir com um código ativo;
-  - só vale para pedido DEPOSITADO e dentro do prazo (expira_em no futuro);
-  - uso único: o pedido vira RETIRADO no instante em que o código é aceito;
+  - o cliente pode pedir um código novo quando quiser: o HMAC novo substitui
+    o antigo, então o código anterior para de funcionar na hora;
+  - só abre a porta de pedido PRONTO e dentro do prazo;
+  - uso único: o pedido vira RETIRADO quando a porta abre de verdade;
   - 3 erros seguidos bloqueiam o teclado por 60 s; cada novo bloqueio dobra
-    o tempo, até 15 min; um acerto zera tudo.
+    o tempo, até 15 min. Os erros zeram após 15 min sem errar e os bloqueios
+    após 30 min, então quem errou e foi embora não prejudica o próximo.
 """
 import hashlib
 import hmac
 import secrets
 from datetime import timedelta
 
-from backend import config, db, estados
-
-ERROS_PARA_BLOQUEAR = 3
-BLOQUEIO_INICIAL = 60  # segundos
-BLOQUEIO_MAXIMO = 15 * 60
+from backend import config, db
 
 
 def calcular_hmac(codigo: str) -> str:
@@ -42,30 +41,43 @@ def gerar_codigo() -> tuple[str, str]:
 
 # ---------- validação ----------
 
-def validar(codigo: str) -> tuple[dict | None, str]:
-    """Tenta usar o código. Devolve (pedido, motivo).
+def identificar(codigo: str) -> tuple[dict | None, str]:
+    """Descobre a que pedido o código pertence. NÃO muda nada no banco.
 
-    Se aceito, o pedido já volta RETIRADO (código morto) e motivo == "ok".
-    Se recusado, pedido é None e motivo diz por quê (vai para o log, o
-    código não).
+    Devolve (pedido, motivo). motivo:
+      ok            pedido PRONTO e no prazo: pode destravar
+      em_andamento  a porta desse pedido já está destravada (digitou de novo)
+      nao_pronto    pedido existe mas o lojista ainda não depositou
+      vencido       prazo de retirada acabou
+      ja_usado      pedido já retirado (suspeito: código velho digitado de novo)
+      inexistente   nenhum pedido com esse código
+    O serial_bridge já garante 6 dígitos, então não confere formato aqui.
     """
-    if not (len(codigo) == 6 and codigo.isdigit()):
-        return None, "formato"
     agora = db.agora()
     candidatos = db.buscar_pedidos_por_hmac(calcular_hmac(codigo))
+    por_status = {}
     for pedido in candidatos:
-        if pedido["status"] == "DEPOSITADO" and pedido.get("expira_em") and pedido["expira_em"] > agora:
-            try:
-                return estados.aplicar(pedido, "retirar", retirado_em=agora), "ok"
-            except estados.TransicaoInvalida:
-                return None, "ja_usado"  # outra retirada ganhou a corrida
-    if any(p["status"] in ("RETIRADO", "EXPIRADO", "DEVOLVIDO") for p in candidatos):
-        return None, "ja_usado"  # tentativa suspeita: código velho digitado de novo
-    if any(p["status"] == "DEPOSITADO" for p in candidatos):
-        return None, "vencido"  # prazo passou e a tarefa ainda não marcou EXPIRADO
-    if any(p["status"] == "PAGO" for p in candidatos):
-        return None, "nao_depositado"
+        por_status.setdefault(pedido["status"], pedido)
+
+    pronto = por_status.get("PRONTO")
+    if pronto and pronto["expira_em"] > agora:
+        return pronto, "ok"
+    if "RETIRANDO" in por_status:
+        return por_status["RETIRANDO"], "em_andamento"
+    for status in ("RESERVADO", "DEPOSITANDO"):
+        if status in por_status:
+            return por_status[status], "nao_pronto"
+    for status in ("PRONTO", "EXPIRADO", "RECOLHENDO", "DEVOLVIDO"):
+        if status in por_status:
+            return por_status[status], "vencido"
+    if "RETIRADO" in por_status:
+        return por_status["RETIRADO"], "ja_usado"
     return None, "inexistente"
+
+
+# Motivos que contam como erro para o bloqueio. "vencido" e "em_andamento"
+# vêm de quem tem um código de verdade, então não punem o teclado.
+CONTA_COMO_ERRO = {"inexistente", "ja_usado", "nao_pronto"}
 
 
 # ---------- bloqueio por tentativas ----------
@@ -81,16 +93,30 @@ def segundos_de_bloqueio() -> int:
 
 def registrar_erro() -> tuple[int, int]:
     """Conta um erro. Devolve (tentativas_restantes, segundos_de_bloqueio)."""
+    agora = db.agora()
     teclado = db.ler_teclado()
-    erros = teclado["erros"] + 1
-    if erros < ERROS_PARA_BLOQUEAR:
-        db.salvar_teclado(erros=erros)
-        return ERROS_PARA_BLOQUEAR - erros, 0
-    bloqueios = teclado["bloqueios"] + 1
-    duracao = min(BLOQUEIO_INICIAL * 2 ** (bloqueios - 1), BLOQUEIO_MAXIMO)
-    db.salvar_teclado(erros=0, bloqueios=bloqueios, bloqueado_ate=db.agora() + timedelta(seconds=duracao))
+    erros, bloqueios = teclado["erros"], teclado["bloqueios"]
+    ultimo = teclado["ultimo_erro"]
+    if ultimo is None or (agora - ultimo).total_seconds() > config.ZERAR_ERROS_APOS:
+        erros = 0
+    if ultimo is None or (agora - ultimo).total_seconds() > config.ZERAR_BLOQUEIOS_APOS:
+        bloqueios = 0
+
+    erros += 1
+    if erros < config.ERROS_PARA_BLOQUEAR:
+        db.salvar_teclado(erros=erros, bloqueios=bloqueios, ultimo_erro=agora)
+        return config.ERROS_PARA_BLOQUEAR - erros, 0
+    bloqueios += 1
+    duracao = min(config.BLOQUEIO_INICIAL * 2 ** (bloqueios - 1), config.BLOQUEIO_MAXIMO)
+    db.salvar_teclado(erros=0, bloqueios=bloqueios, ultimo_erro=agora,
+                      bloqueado_ate=agora + timedelta(seconds=duracao))
     return 0, duracao
 
 
 def registrar_acerto() -> None:
-    db.salvar_teclado(erros=0, bloqueios=0, bloqueado_ate=None)
+    db.salvar_teclado(erros=0, bloqueios=0, bloqueado_ate=None, ultimo_erro=None)
+
+
+def destravar_teclado() -> None:
+    """Botão do painel: o lojista libera o teclado na hora."""
+    registrar_acerto()

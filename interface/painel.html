@@ -10,7 +10,7 @@
 <body>
   <header class="container cabecalho">
     <div class="marca">imagina<span>.</span></div>
-    <span class="modo">Ambiente de demonstração · Dados simulados</span>
+    <span class="modo">Ambiente de demonstração</span>
   </header>
   <main class="container">
     <div class="abertura">
@@ -19,10 +19,13 @@
         <h1>Painel do lojista</h1>
         <p>Deposite os pedidos pagos e acompanhe cada compartimento.</p>
       </div>
-      <button id="reiniciar" class="botao leve" type="button">Reiniciar demonstração</button>
+      <div>
+        <button id="destravar-teclado" class="botao" type="button" hidden>Destravar teclado</button>
+        <button id="reiniciar" class="botao leve" type="button" hidden>Reiniciar demonstração</button>
+      </div>
     </div>
     <!-- Mensagem após uma ação. role=status permite anunciar o resultado ao leitor de tela. -->
-    <p id="mensagem" class="mensagem" role="status">Escolha Depositar em um pedido pago ou Recolher no pedido expirado.</p>
+    <p id="mensagem" class="mensagem" role="status">Já na frente do armário, escolha Depositar em um pedido aguardando depósito, ou Recolher no pedido expirado.</p>
     <section aria-labelledby="titulo-portas">
       <div class="titulo-secao">
         <h2 id="titulo-portas">Compartimentos</h2>
@@ -50,7 +53,7 @@
       </section>
     </div>
     <!-- Estes controles fazem o papel do hardware APENAS durante o teste local. -->
-    <section class="simulador" aria-labelledby="titulo-simulador">
+    <section class="simulador" aria-labelledby="titulo-simulador" hidden>
       <div class="titulo-secao"><h2 id="titulo-simulador">Bancada de simulação</h2><span class="etiqueta neutra">TESTE LOCAL</span></div>
       <p>Após Depositar ou Recolher, simule abrir e fechar a porta indicada. Para testar a retirada do cliente, use “Código válido”.</p>
       <div id="controles-simulacao" class="grade-portas"></div>
@@ -59,8 +62,7 @@
     <noscript>Ative o JavaScript para exibir os dados e testar o painel.</noscript>
   </main>
   <footer class="container">Projeto Armário · Pessoa 3 · Atualização local a cada segundo</footer>
-  <!-- A ordem importa: primeiro os dados e regras fictícios, depois a interface que os utiliza. -->
-  <script src="simulador.js"></script>
+  <!-- Os dados vêm do backend (/api/painel). A bancada só aparece com o backend em modo --fake. -->
   <script src="painel.js"></script>
 </body>
 </html>

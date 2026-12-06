@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Vira · Loja do Armário</title>
+  <title>imagina. · Loja do Armário</title>
   <style>
     * {
       box-sizing: border-box;
@@ -192,6 +192,63 @@
       color: #50328f;
       margin: 8px 0 16px;
     }
+    /* Conta do cliente: mesmos tons e bordas dos botões da loja */
+    .conta {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .botao-curto {
+      width: auto;
+      padding: 8px 14px;
+    }
+    .campo {
+      display: block;
+      margin-bottom: 12px;
+      font-size: 13px;
+      color: #5b5866;
+    }
+    .campo input {
+      display: block;
+      width: 100%;
+      margin-top: 4px;
+      padding: 10px 12px;
+      border: 1px solid #d5c9ed;
+      border-radius: 10px;
+      font: inherit;
+      font-size: 14px;
+      color: #272633;
+      background: #fff;
+    }
+    .campo input:focus-visible {
+      outline: 3px solid #6a49be;
+      outline-offset: 2px;
+    }
+    .link {
+      background: none;
+      border: none;
+      padding: 0;
+      color: #50328f;
+      font-size: 13px;
+      font-weight: 700;
+      text-decoration: underline;
+    }
+    #meus-pedidos {
+      margin-top: 24px;
+    }
+    .lista-pedidos {
+      list-style: none;
+      padding: 0;
+      margin: 18px 0 0;
+    }
+    .lista-pedidos li {
+      border-top: 1px solid #e6e2dc;
+      padding: 14px 0;
+    }
+    .lista-pedidos .codigo {
+      font-size: 26px;
+      margin: 4px 0 8px;
+    }
     footer {
       border-top: 1px solid #dedbd4;
       padding: 20px 0;
@@ -222,12 +279,16 @@
   <header class="container cabecalho">
     <div class="marca">imagina<span>.</span></div>
     <span class="modo">Projeto Armário · Pagamento simulado</span>
+    <div class="conta" id="area-conta" hidden>
+      <span class="modo" id="saudacao"></span>
+      <button class="secundario botao-curto" id="botao-sair" type="button">Sair</button>
+    </div>
   </header>
   <main class="container">
     <section class="abertura">
       <h1>Escolha aqui.<br>Retire em nossos lockers.</h1>
       <p>Trabalhamos com produtos e estampas sazonais, por aqui nunca falta imaginação! 
-        Escolha um produto e confirme o pagamento simulado para receber seu código.</p>
+        Escolha um produto, entre na sua conta e confirme o pagamento simulado para receber seu código.</p>
     </section>
     <div class="conteudo">
       <section class="catalogo" aria-label="Produtos disponíveis">
@@ -239,7 +300,7 @@
             <h3>Caneca Stitch</h3>
             <p class="descricao"> Caneca de edição limitada. Garanta a sua hoje</p>
             <p class="preco">R$ 39,90</p>
-            <button class="botao-produto" type="button" data-produto="caneca" aria-pressed="false">Add ao carrinho</button>
+            <button class="botao-produto" type="button" data-produto="caneca" aria-pressed="false">Escolher</button>
           </div>
         </article>
         <article class="produto" id="cartao-caderno">
@@ -250,7 +311,7 @@
             <h3>Caderno salsicha - mini</h3>
             <p class="descricao">Páginas para planejar, desenhar e tirar suas ideias do papel.</p>
             <p class="preco">R$ 44,90</p>
-            <button class="botao-produto" type="button" data-produto="caderno" aria-pressed="false">Add ao carrinho</button>
+            <button class="botao-produto" type="button" data-produto="caderno" aria-pressed="false">Escolher</button>
           </div>
         </article>
         <article class="produto" id="cartao-garrafa">
@@ -261,176 +322,59 @@
             <h3>Garrafa térmica colorida</h3>
             <p class="descricao"> Mantém água gelada ou quente por até 24 horas, alta vedação e design leve e portátil.</p>
             <p class="preco">R$ 89,90</p>
-            <button class="botao-produto" type="button" data-produto="garrafa" aria-pressed="false">Add ao carrinho</button>
+            <button class="botao-produto" type="button" data-produto="garrafa" aria-pressed="false">Escolher</button>
           </div>
         </article>
       </section>
       <aside class="resumo" aria-labelledby="titulo-resumo">
         <h2 id="titulo-resumo">Seu pedido</h2>
         <p class="ajuda">Um produto por pedido nesta demonstração.</p>
-        <form id="formulario-pagamento">
+        <!-- Entrar ou criar conta: aparece só para quem não está logado -->
+        <form id="formulario-conta" hidden>
+          <p class="ajuda" id="titulo-conta">Entre na sua conta para comprar e acompanhar seus pedidos.</p>
+          <label class="campo" id="campo-nome" hidden>Nome
+            <input id="conta-nome" name="nome" autocomplete="name" maxlength="60">
+          </label>
+          <label class="campo">E-mail
+            <input id="conta-email" name="email" type="email" autocomplete="email" required maxlength="120">
+          </label>
+          <label class="campo">Senha
+            <input id="conta-senha" name="senha" type="password" autocomplete="current-password" required minlength="8">
+          </label>
+          <button class="primario" id="botao-conta" type="submit">Entrar</button>
+          <p class="ajuda" id="erro-conta" role="alert" hidden></p>
+          <p class="ajuda"><span id="texto-trocar">Ainda não tem conta?</span>
+            <button class="link" id="trocar-modo" type="button">Criar conta</button></p>
+        </form>
+        <form id="formulario-pagamento" hidden>
           <div class="linha-resumo" aria-live="polite">
             <span id="nome-escolhido">Escolha um produto</span>
             <strong id="preco-escolhido">—</strong>
           </div>
-          <p class="ajuda">Ao confirmar, você verá um código de retirada de teste. Não há cobrança.</p>
+          <p class="ajuda">Ao confirmar, reservamos uma porta do armário e mostramos seu código. Se todas estiverem ocupadas, você entra na fila e recebe um aviso quando chegar sua vez. Não há cobrança.</p>
           <button class="primario" id="botao-pagar" type="submit" disabled>Simular pagamento</button>
           <p class="ajuda" id="erro-pagamento" role="alert" hidden></p>
         </form>
         <section id="confirmacao" aria-label="Confirmação do pedido" aria-live="polite" hidden>
           <p class="aprovado">Pagamento simulado aprovado!</p>
           <p id="resumo-confirmado"></p>
-          <p class="ajuda">Seu código de retirada de teste</p>
-          <p class="codigo" id="codigo-retirada"></p>
-          <p><strong id="status-titulo">Aguardando depósito</strong><br><span id="status-texto">O lojista vai colocar seu pedido em uma porta do armário.</span></p>
-          <p class="ajuda">Anote o código: por segurança ele aparece só agora e não é mostrado de novo, nem se você recarregar a página.</p>
+          <p class="ajuda">Acompanhe em Meus pedidos, logo abaixo: a porta, o código e a posição na fila ficam lá.</p>
           <button class="secundario" id="nova-compra" type="button">Iniciar outra compra</button>
+        </section>
+        <!-- Pedidos do cliente: dá para voltar aqui a qualquer hora e gerar um código novo -->
+        <section id="meus-pedidos" aria-labelledby="titulo-meus-pedidos" hidden>
+          <h2 id="titulo-meus-pedidos">Meus pedidos</h2>
+          <p class="ajuda">Por segurança a loja não guarda seu código. Cada vez que você pede para ver, geramos um novo e o anterior para de funcionar.</p>
+          <ul class="lista-pedidos" id="lista-pedidos" aria-live="polite"></ul>
+          <h2>Avisos</h2>
+          <p class="ajuda">Mensagens que enviaríamos por e-mail.</p>
+          <ul class="lista-pedidos" id="lista-avisos"></ul>
         </section>
       </aside>
     </div>
   </main>
   <footer class="container">Produtos fictícios · Protótipo de compra e retirada</footer>
   <noscript>Ative o JavaScript no navegador para testar a compra simulada.</noscript>
-  <script>
-    // Catálogo de teste. Os valores são números, com ponto decimal.
-    const produtos = {
-      caneca: { nome: "Caneca Stitch", preco: 39.90 },
-      caderno: { nome: "Caderno salsicha - mini", preco: 44.90 },
-      garrafa: { nome: "Garrafa térmica colorida", preco: 89.90 },
-    };
-    // Status do pedido (máquina de estados do backend) -> texto para o cliente
-    const textosStatus = {
-      PAGO: ["Aguardando depósito", "O lojista vai colocar seu pedido em uma porta do armário."],
-      DEPOSITADO: ["Pronto na porta {porta}", "Digite o código no teclado do armário e aperte #."],
-      RETIRADO: ["Retirado", "Pedido retirado. Obrigado!"],
-      EXPIRADO: ["Prazo vencido", "O prazo de 48 h acabou e o código não vale mais. Fale com a loja."],
-      DEVOLVIDO: ["Devolvido", "O pedido foi recolhido pela loja."],
-    };
-    let pedidoAtual = null;
-    let temporizadorStatus = null;
-    let produtoSelecionado = null;
-    const botoesProdutos = document.querySelectorAll(".botao-produto");
-    const formulario = document.getElementById("formulario-pagamento");
-    const botaoPagar = document.getElementById("botao-pagar");
-    const nomeEscolhido = document.getElementById("nome-escolhido");
-    const precoEscolhido = document.getElementById("preco-escolhido");
-    const confirmacao = document.getElementById("confirmacao");
-    const resumoConfirmado = document.getElementById("resumo-confirmado");
-    const codigoRetirada = document.getElementById("codigo-retirada");
-    const novaCompra = document.getElementById("nova-compra");
-    const erroPagamento = document.getElementById("erro-pagamento");
-    const statusTitulo = document.getElementById("status-titulo");
-    const statusTexto = document.getElementById("status-texto");
-    function formatarPreco(preco) {
-      return preco.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
-    }
-    function selecionarProduto(idProduto) {
-      produtoSelecionado = produtos[idProduto];
-      nomeEscolhido.textContent = produtoSelecionado.nome;
-      precoEscolhido.textContent = formatarPreco(produtoSelecionado.preco);
-      botaoPagar.disabled = false;
-      botoesProdutos.forEach(function (botao) {
-        const escolhido = botao.dataset.produto === idProduto;
-        const cartao = document.getElementById("cartao-" + botao.dataset.produto);
-        cartao.classList.toggle("selecionado", escolhido);
-        botao.setAttribute("aria-pressed", String(escolhido));
-        botao.textContent = "Escolher";
-        if (escolhido) {
-          botao.textContent = "Selecionado";
-        }
-      });
-    }
-    // Cria o pedido na API real. O pagamento é simulado pelo próprio backend.
-    async function criarPedido(produto) {
-      const resposta = await fetch("/api/pedidos", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ produto: produto.nome }),
-      });
-      if (!resposta.ok) {
-        throw new Error("HTTP " + resposta.status);
-      }
-      return resposta.json();
-    }
-    function mostrarStatus(pedido) {
-      const [titulo, texto] = textosStatus[pedido.status] || [pedido.status, ""];
-      statusTitulo.textContent = titulo.replace("{porta}", pedido.porta_id);
-      statusTexto.textContent = texto;
-    }
-    // Consulta o status a cada 2 s até o pedido terminar (retirado ou devolvido).
-    async function acompanharPedido() {
-      if (pedidoAtual === null) {
-        return;
-      }
-      try {
-        const resposta = await fetch("/api/pedidos/" + encodeURIComponent(pedidoAtual));
-        if (resposta.ok) {
-          const pedido = await resposta.json();
-          mostrarStatus(pedido);
-          if (pedido.status === "RETIRADO" || pedido.status === "DEVOLVIDO") {
-            return;
-          }
-        }
-      } catch (erro) {
-        // servidor fora do ar por um instante: tenta de novo
-      }
-      temporizadorStatus = setTimeout(acompanharPedido, 2000);
-    }
-    async function confirmarPagamento(evento) {
-      evento.preventDefault();
-      if (produtoSelecionado === null) {
-        return;
-      }
-      botaoPagar.disabled = true;
-      erroPagamento.hidden = true;
-      let resposta;
-      try {
-        resposta = await criarPedido(produtoSelecionado);
-      } catch (erro) {
-        erroPagamento.textContent = "Não foi possível falar com o servidor. Tente de novo.";
-        erroPagamento.hidden = false;
-        botaoPagar.disabled = false;
-        return;
-      }
-      resumoConfirmado.textContent = resposta.produto + " · " + formatarPreco(produtoSelecionado.preco);
-      codigoRetirada.textContent = resposta.codigo;
-      pedidoAtual = resposta.id;
-      mostrarStatus(resposta);
-      acompanharPedido();
-      formulario.hidden = true;
-      confirmacao.hidden = false;
-      botoesProdutos.forEach(function (botao) {
-        botao.disabled = true;
-      });
-      novaCompra.focus();
-    }
-    function reiniciarCompra() {
-      clearTimeout(temporizadorStatus);
-      pedidoAtual = null;
-      produtoSelecionado = null;
-      nomeEscolhido.textContent = "Escolha um produto";
-      precoEscolhido.textContent = "—";
-      codigoRetirada.textContent = "";
-      resumoConfirmado.textContent = "";
-      confirmacao.hidden = true;
-      formulario.hidden = false;
-      botaoPagar.disabled = true;
-      botoesProdutos.forEach(function (botao) {
-        botao.disabled = false;
-        botao.textContent = "Escolher";
-        botao.setAttribute("aria-pressed", "false");
-        document.getElementById("cartao-" + botao.dataset.produto).classList.remove("selecionado");
-      });
-      botoesProdutos[0].focus();
-    }
-    // Registra quais funções serão chamadas em cada interação.
-    botoesProdutos.forEach(function (botao) {
-      botao.addEventListener("click", function () {
-        selecionarProduto(botao.dataset.produto);
-      });
-    });
-    formulario.addEventListener("submit", confirmarPagamento);
-    novaCompra.addEventListener("click", reiniciarCompra);
-  </script>
+  <script src="loja.js"></script>
 </body>
 </html>
