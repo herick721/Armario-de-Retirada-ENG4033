@@ -4,3 +4,6 @@ __pycache__/
 .pytest_cache/
 .env
 db.json
+
+# simulação do firmware (compilada a partir de firmware/simulacao/sim.cpp)
+firmware/simulacao/sim
