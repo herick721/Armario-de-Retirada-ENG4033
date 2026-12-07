@@ -99,10 +99,12 @@ longo que isso, coloque resistores de 4,7 kΩ de A4 e de A5 para o 5V.
 4. Feche o Serial Monitor do A (o backend precisa da porta) e suba o backend
    apontando para a porta do A:
 
-   ```bash
-   set SERIAL_PORT=COM5          # Windows (a porta do A). Linux: export SERIAL_PORT=/dev/ttyACM0
+   ```powershell
+   $env:SERIAL_PORT = "COM5"     # PowerShell, a porta do A (cmd: set SERIAL_PORT=COM5; Linux: export SERIAL_PORT=/dev/ttyACM0)
    python -m backend.main
    ```
+
+   No PowerShell, `set` não cria variável de ambiente: use `$env:`.
 
 Se o B também estiver na USB do mesmo PC, ele aparece como outra porta: o
 `SERIAL_PORT` é sempre a do A.
