@@ -68,15 +68,21 @@ sozinha do FastAPI em `http://localhost:8000/docs`.
 | PC → Arduino | `BEEP OK` / `BEEP ERR` / `BEEP ALARM` | sinal sonoro |
 | PC → Arduino | `PING` | a cada 2 s; sem `PING` por 6 s o firmware tranca tudo |
 
-O que o backend assume do firmware, e o Samuel precisa confirmar:
+O que o firmware garante (`firmware/README.md`):
 
 - trava automática de **15 s** depois do `UNLOCK` se a porta não abrir. O
   backend espera 18 s (`TEMPO_PARA_ABRIR`) antes de desfazer, para não brigar
   com um `DOOR OPEN` atrasado;
-- responde `PONG` a cada `PING`. Sem `PONG` por 6 s, o backend considera o
-  Arduino fora do ar e recusa depósito/recolha com erro 503;
-- o LED da porta (se existir) acende sozinho no `UNLOCK`. O protocolo não tem
-  comando de LED.
+- `DOOR n CLOSED` só sai depois de a porta ficar 1 s parada fechada, e é aí
+  que a trava fecha. Porta que bate e volta não gera `CLOSED`;
+- responde `PONG` a cada `PING`, **só enquanto o Arduino das travas responde**.
+  Sem `PONG` por 6 s, o backend considera o Arduino fora do ar e recusa
+  depósito/recolha com erro 503;
+- depois do `HELLO 2` manda o estado de cada porta (`DOOR 1 CLOSED`...). O
+  `HELLO` também é mandado de novo quando o firmware trancou tudo sem
+  reiniciar: o `PING` voltou depois de 6 s, ou o Arduino das travas reiniciou
+  ou voltou a responder;
+- não há LED por porta nem comando de LED.
 
 Os textos do LCD ficam em `backend/mensagens.py` (um teste confere os 16
 caracteres). Mensagens temporárias (código inválido, bloqueio) voltam ao
