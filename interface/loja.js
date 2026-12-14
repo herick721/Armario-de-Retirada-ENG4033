@@ -11,13 +11,13 @@ const produtos = {
 
 // Status do pedido (máquina de estados do backend) -> texto para o cliente
 const textosStatus = {
-  NA_FILA: ["Na fila · posição {fila}", "Todas as portas estão ocupadas. Quando uma liberar, ela fica reservada para você e avisamos."],
-  RESERVADO: ["Porta {porta} reservada", "A loja vai colocar seu pedido na porta {porta}. Avisamos quando estiver pronto."],
-  DEPOSITANDO: ["Chegando na porta {porta}", "A loja está colocando seu pedido no armário agora."],
+  NA_FILA: ["Na fila · posição {fila}", "Avisaremos quando uma porta estiver disponível."],
+  RESERVADO: ["Porta {porta} reservada", "Aguarde o aviso de retirada."],
+  DEPOSITANDO: ["Chegando na porta {porta}", "Aguarde a conclusão do depósito."],
   PRONTO: ["Pronto na porta {porta}", "Retire até {prazo}. No armário, digite o código e aperte #."],
-  RETIRANDO: ["Porta {porta} destravada", "Abra, retire seu pedido e feche a porta."],
+  RETIRANDO: ["Porta {porta} destravada", "Abra a porta e retire seu pedido."],
   RETIRADO: ["Retirado", "Pedido retirado. Obrigado!"],
-  EXPIRADO: ["Prazo vencido", "O prazo acabou e o código não vale mais. A loja vai recolher o pedido e falar com você."],
+  EXPIRADO: ["Prazo vencido", "Código inválido. Aguarde o contato da loja."],
   RECOLHENDO: ["Prazo vencido", "A loja está recolhendo o pedido."],
   DEVOLVIDO: ["Recolhido pela loja", "Fale com a loja para combinar a retirada."],
   CANCELADO: ["Cancelado", "Pedido cancelado e pagamento estornado (simulado)."],
@@ -28,6 +28,12 @@ let idProdutoSelecionado = null;
 let criandoConta = false;
 let temporizador = null;
 const codigosVistos = {}; // pedido -> último código gerado nesta aba (some ao recarregar)
+// Só para as animações: o que já apareceu na tela não anima de novo a cada atualização
+const pedidosDesenhados = new Set();
+const codigosAnimados = {};
+let paginaAtual = "loja";
+let avisosConhecidos = null; // quantos avisos o cliente já viu (null = ainda não carregou)
+let totalAvisos = 0;
 
 const el = function (id) { return document.getElementById(id); };
 const botoesProdutos = document.querySelectorAll(".botao-produto");
@@ -73,7 +79,8 @@ function mostrarLogado(cliente) {
   el("area-conta").hidden = false;
   el("formulario-conta").hidden = true;
   el("formulario-pagamento").hidden = !el("confirmacao").hidden;
-  el("meus-pedidos").hidden = false;
+  el("navegacao").hidden = false;
+  mostrarPagina("loja");
   atualizarPedidos();
 }
 
@@ -83,7 +90,16 @@ function mostrarDeslogado() {
   el("formulario-conta").hidden = false;
   el("formulario-pagamento").hidden = true;
   el("confirmacao").hidden = true;
-  el("meus-pedidos").hidden = true;
+  el("navegacao").hidden = true;
+  mostrarPagina("loja");
+  Object.keys(codigosVistos).forEach(function (id) { delete codigosVistos[id]; });
+  Object.keys(codigosAnimados).forEach(function (id) { delete codigosAnimados[id]; });
+  pedidosDesenhados.clear();
+  avisosConhecidos = null;
+  el("contador-avisos").hidden = true;
+  ultimaVersao = "";
+  el("lista-pedidos").replaceChildren();
+  el("lista-avisos").replaceChildren();
 }
 
 function alternarModo() {
@@ -137,6 +153,7 @@ function selecionarProduto(idProduto) {
   el("nome-escolhido").textContent = produtoSelecionado.nome;
   el("preco-escolhido").textContent = formatarPreco(produtoSelecionado.preco);
   el("botao-pagar").disabled = false;
+  reanimar(document.querySelector(".linha-resumo"), "trocou");
   botoesProdutos.forEach(function (botao) {
     const escolhido = botao.dataset.produto === idProduto;
     el("cartao-" + botao.dataset.produto).classList.toggle("selecionado", escolhido);
@@ -206,18 +223,33 @@ function desenharPedidos(pedidos) {
   }
   pedidos.forEach(function (pedido) {
     const item = document.createElement("li");
+    if (!pedidosDesenhados.has(pedido.id)) {
+      item.className = "entrando"; // pedido novo na lista: entra deslizando
+      pedidosDesenhados.add(pedido.id);
+    }
     const [titulo, texto] = textoDoStatus(pedido);
     const nome = document.createElement("strong");
     nome.textContent = pedido.produto;
     const situacao = document.createElement("p");
-    situacao.className = "ajuda";
-    situacao.textContent = titulo + ". " + texto;
+    situacao.className = "status-pedido";
+    situacao.dataset.status = pedido.status;
+    situacao.textContent = titulo;
     item.append(nome, situacao);
+    if (!["RETIRADO", "CANCELADO"].includes(pedido.status)) {
+      const detalhe = document.createElement("p");
+      detalhe.className = "ajuda";
+      detalhe.textContent = texto;
+      item.append(detalhe);
+    }
     if (pedido.pode_gerar_codigo) {
       if (codigosVistos[pedido.id]) {
         const codigo = document.createElement("p");
         codigo.className = "codigo";
         codigo.textContent = codigosVistos[pedido.id];
+        if (codigosAnimados[pedido.id] !== codigosVistos[pedido.id]) {
+          codigo.classList.add("revelando"); // código novo: sai do desfoque
+          codigosAnimados[pedido.id] = codigosVistos[pedido.id];
+        }
         item.append(codigo);
       }
       const botao = document.createElement("button");
@@ -234,16 +266,50 @@ function desenharPedidos(pedidos) {
 function desenharAvisos(avisos) {
   const lista = el("lista-avisos");
   lista.replaceChildren();
+  if (avisos.length === 0) {
+    const vazio = document.createElement("li");
+    vazio.textContent = "Nenhum aviso por enquanto.";
+    lista.append(vazio);
+  }
   avisos.forEach(function (aviso) {
     const item = document.createElement("li");
     const titulo = document.createElement("strong");
     titulo.textContent = aviso.assunto;
     const texto = document.createElement("p");
-    texto.className = "ajuda";
-    texto.textContent = formatarData(aviso.quando) + " · " + aviso.texto;
-    item.append(titulo, texto);
+    texto.className = "texto-aviso";
+    texto.textContent = aviso.texto;
+    const data = document.createElement("time");
+    data.className = "data-aviso";
+    data.dateTime = aviso.quando;
+    data.textContent = formatarData(aviso.quando);
+    item.append(data, titulo, texto);
     lista.append(item);
   });
+  atualizarContadorAvisos(avisos.length);
+}
+
+// Selo no sino com os avisos que chegaram desde a última visita à página de avisos
+function atualizarContadorAvisos(total) {
+  const chegouAviso = avisosConhecidos !== null && total > totalAvisos;
+  totalAvisos = total;
+  if (avisosConhecidos === null || paginaAtual === "avisos") {
+    avisosConhecidos = total;
+  }
+  const novos = total - avisosConhecidos;
+  const contador = el("contador-avisos");
+  contador.hidden = novos <= 0;
+  contador.textContent = novos > 9 ? "9+" : String(novos);
+  el("nav-avisos").setAttribute("aria-label", novos > 0 ? "Avisos, " + novos + (novos === 1 ? " novo" : " novos") : "Avisos");
+  if (chegouAviso && paginaAtual !== "avisos") {
+    reanimar(el("nav-avisos"), "tocando");
+  }
+}
+
+// Recomeça uma animação de CSS mesmo que a classe já esteja no elemento
+function reanimar(elemento, classe) {
+  elemento.classList.remove(classe);
+  void elemento.offsetWidth;
+  elemento.classList.add(classe);
 }
 
 let ultimaVersao = "";
@@ -282,6 +348,30 @@ async function gerarCodigo(pedidoId) {
   atualizarPedidos();
 }
 
+// ---------- navegação ----------
+function mostrarPagina(pagina) {
+  const trocou = pagina !== paginaAtual;
+  paginaAtual = pagina;
+  if (pagina === "avisos") {
+    atualizarContadorAvisos(totalAvisos);
+  }
+  if (trocou && window.scrollY > 0) {
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+  el("pagina-loja").hidden = pagina !== "loja";
+  el("meus-pedidos").hidden = pagina !== "pedidos";
+  el("pagina-avisos").hidden = pagina !== "avisos";
+  ["loja", "pedidos", "avisos"].forEach(function (nome) {
+    const botao = el("nav-" + nome);
+    if (nome === pagina) botao.setAttribute("aria-current", "page");
+    else botao.removeAttribute("aria-current");
+  });
+}
+["loja", "pedidos", "avisos"].forEach(function (pagina) {
+  el("nav-" + pagina).addEventListener("click", function () { mostrarPagina(pagina); });
+});
+el("ver-pedidos").addEventListener("click", function () { mostrarPagina("pedidos"); });
+
 // ---------- início ----------
 
 botoesProdutos.forEach(function (botao) {
@@ -296,9 +386,16 @@ el("botao-sair").addEventListener("click", sair);
 el("nova-compra").addEventListener("click", reiniciarCompra);
 el("lista-pedidos").addEventListener("click", function (evento) {
   const botao = evento.target.closest("button[data-pedido]");
-  if (botao) {
+  if (botao && !botao.disabled) {
+    botao.disabled = true;
+    botao.textContent = "Gerando…";
     gerarCodigo(botao.dataset.pedido);
   }
 });
+
+// Cabeçalho de vidro fica mais baixo e ganha sombra quando a página rola
+window.addEventListener("scroll", function () {
+  document.querySelector(".cabecalho").classList.toggle("rolou", window.scrollY > 8);
+}, { passive: true });
 
 chamarApi("GET", "/api/eu").then(mostrarLogado, mostrarDeslogado);

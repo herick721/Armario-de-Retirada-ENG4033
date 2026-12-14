@@ -233,9 +233,23 @@
       font-weight: 700;
       text-decoration: underline;
     }
-    #meus-pedidos {
-      margin-top: 24px;
-    }
+    .navegacao { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .navegacao button { width: auto; padding: 8px 12px; }
+    .navegacao button[aria-current="page"] { background: #513288; color: white; }
+    .pagina-cliente { max-width: 760px; margin: 28px auto 40px; }
+    .pagina-cliente .lista-pedidos li { padding: 16px; margin-bottom: 12px; border: 1px solid #dedbd4; border-radius: 12px; }
+    .pagina-cliente .lista-pedidos { margin-top: 8px; }
+    .status-pedido { color: #50328f; font-size: 14px; font-weight: 700; margin: 8px 0 4px; }
+    .status-pedido[data-status="PRONTO"], .status-pedido[data-status="RETIRADO"] { color: #265844; }
+    .status-pedido[data-status="EXPIRADO"], .status-pedido[data-status="CANCELADO"] { color: #a12f36; }
+    .pagina-cliente .secundario { width: auto; }
+    .data-aviso { display: block; color: #5b5866; font-size: 12px; margin-bottom: 6px; }
+    .texto-aviso { margin: 8px 0 0; font-size: 14px; }
+    .ajuda-retirada { margin-top: 20px; font-size: 14px; }
+    .ajuda-retirada summary { cursor: pointer; font-weight: 700; color: #50328f; }
+    .ajuda-retirada p { margin: 8px 0 0; }
+    .conta { flex-wrap: wrap; }
+    .sino { display: inline-flex; align-items: center; gap: 6px; }
     .lista-pedidos {
       list-style: none;
       padding: 0;
@@ -255,6 +269,304 @@
       color: #5b5866;
       font-size: 13px;
     }
+
+    /* ---------- Polimento: movimento, hover e vidro (mesmas cores da loja) ---------- */
+    :root {
+      --suave: cubic-bezier(0.2, 0.8, 0.2, 1);
+      --sombra-roxa: 0 18px 36px -18px rgba(81, 50, 136, 0.35);
+      --sombra-neutra: 0 18px 36px -20px rgba(39, 38, 51, 0.28);
+    }
+    body {
+      overflow-x: clip; /* a faixa de vidro do cabeçalho ocupa a largura toda */
+    }
+    /* Cabeçalho fixo com fundo de vidro fosco */
+    .cabecalho {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      transition: padding 0.3s var(--suave);
+    }
+    .cabecalho::before {
+      content: "";
+      position: absolute;
+      inset: 0 calc(50% - 50vw);
+      z-index: -1;
+      background: rgba(246, 244, 239, 0.72);
+      backdrop-filter: saturate(1.6) blur(14px);
+      -webkit-backdrop-filter: saturate(1.6) blur(14px);
+      transition: box-shadow 0.3s var(--suave);
+    }
+    .cabecalho.rolou {
+      padding: 14px 0;
+    }
+    .cabecalho.rolou::before {
+      box-shadow: 0 10px 30px -18px rgba(39, 38, 51, 0.35);
+    }
+    .marca span {
+      display: inline-block;
+      transition: transform 0.35s var(--suave);
+    }
+    .marca:hover span {
+      transform: translateY(-4px) scale(1.25);
+    }
+    /* Botões: cor que desliza, leve elevação e "clique" ao apertar */
+    .botao-produto, .primario, .secundario {
+      transition: background-color 0.2s, color 0.2s, border-color 0.2s, box-shadow 0.25s var(--suave), transform 0.15s var(--suave);
+    }
+    button:hover:not(:disabled) {
+      filter: none;
+    }
+    .botao-produto:hover:not(:disabled), .secundario:hover:not(:disabled) {
+      background: #e9e0f7;
+      border-color: #c4b2e6;
+    }
+    .primario:hover:not(:disabled) {
+      background: #5d3b9c;
+      border-color: #5d3b9c;
+      box-shadow: 0 8px 18px -8px rgba(81, 50, 136, 0.6);
+      transform: translateY(-1px);
+    }
+    .navegacao button[aria-current="page"]:hover {
+      background: #5d3b9c;
+      color: #fff;
+    }
+    button:active:not(:disabled) {
+      transform: scale(0.97);
+    }
+    .link {
+      text-underline-offset: 3px;
+      transition: color 0.2s, text-underline-offset 0.2s;
+    }
+    .link:hover {
+      color: #6a49be;
+      text-underline-offset: 5px;
+    }
+    /* Cartões dos produtos: sobem no hover e a foto aproxima */
+    .produto {
+      position: relative;
+      transition: transform 0.3s var(--suave), box-shadow 0.3s var(--suave), border-color 0.3s;
+    }
+    .produto:hover {
+      transform: translateY(-4px);
+      box-shadow: var(--sombra-neutra);
+    }
+    .produto.selecionado {
+      box-shadow: 0 0 0 2px #6a49be, var(--sombra-roxa);
+    }
+    .foto-produto {
+      transition: transform 0.6s var(--suave);
+    }
+    .produto:hover .foto-produto {
+      transform: scale(1.06);
+    }
+    .detalhes {
+      position: relative;
+      background: #fff;
+    }
+    .produto.selecionado::after {
+      content: "✓";
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      display: grid;
+      place-items: center;
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: #513288;
+      color: #fff;
+      font-weight: 800;
+      box-shadow: 0 6px 14px -4px rgba(81, 50, 136, 0.6);
+      animation: estalo 0.45s var(--suave);
+    }
+    /* Resumo acompanha a rolagem no computador */
+    @media (min-width: 1001px) {
+      .conteudo > .resumo {
+        position: sticky;
+        top: 96px;
+      }
+    }
+    .linha-resumo span, .linha-resumo strong {
+      transition: color 0.2s;
+    }
+    .linha-resumo.trocou span, .linha-resumo.trocou strong {
+      animation: trocar 0.4s var(--suave);
+    }
+    /* Campos */
+    .campo input {
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+    .campo input:hover {
+      border-color: #b9a6e0;
+    }
+    .campo input:focus {
+      border-color: #6a49be;
+      box-shadow: 0 0 0 4px rgba(106, 73, 190, 0.14);
+    }
+    .campo:not([hidden]) {
+      animation: surgir 0.3s var(--suave);
+    }
+    /* Navegação: o selo de avisos novos */
+    .navegacao button {
+      position: relative;
+    }
+    .contador {
+      position: absolute;
+      top: -7px;
+      right: -7px;
+      min-width: 20px;
+      height: 20px;
+      padding: 0 6px;
+      border-radius: 10px;
+      background: #a12f36;
+      color: #fff;
+      font-size: 11px;
+      line-height: 20px;
+      text-align: center;
+      box-shadow: 0 0 0 2px #f6f4ef;
+      animation: estalo 0.45s var(--suave);
+    }
+    .sino svg {
+      transform-origin: 50% 2px;
+    }
+    .sino.tocando svg {
+      animation: balancar 0.9s ease-in-out;
+    }
+    /* Confirmação da compra */
+    #confirmacao:not([hidden]) {
+      animation: surgir 0.4s var(--suave);
+    }
+    .aprovado {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .aprovado::before {
+      content: "✓";
+      flex: none;
+      display: grid;
+      place-items: center;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: #265844;
+      color: #fff;
+      font-size: 13px;
+      animation: estalo 0.5s 0.1s var(--suave) backwards;
+    }
+    /* Páginas do cliente e lista de pedidos */
+    #pagina-loja:not([hidden]), .pagina-cliente:not([hidden]) {
+      animation: surgir 0.35s var(--suave);
+    }
+    .pagina-cliente .lista-pedidos li {
+      background: #fff;
+      transition: border-color 0.25s, box-shadow 0.3s var(--suave), transform 0.3s var(--suave);
+    }
+    .pagina-cliente .lista-pedidos li:hover {
+      border-color: #d5c9ed;
+      box-shadow: var(--sombra-neutra);
+      transform: translateY(-2px);
+    }
+    .lista-pedidos li.entrando {
+      animation: surgir 0.4s var(--suave) backwards;
+    }
+    .lista-pedidos li.entrando:nth-child(2) { animation-delay: 0.05s; }
+    .lista-pedidos li.entrando:nth-child(3) { animation-delay: 0.1s; }
+    .lista-pedidos li.entrando:nth-child(n+4) { animation-delay: 0.15s; }
+    /* Bolinha de status: pulsa enquanto o pedido está andando */
+    .status-pedido {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .status-pedido::before {
+      content: "";
+      flex: none;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    .status-pedido:is([data-status="NA_FILA"], [data-status="RESERVADO"], [data-status="DEPOSITANDO"],
+      [data-status="PRONTO"], [data-status="RETIRANDO"], [data-status="RECOLHENDO"])::before {
+      animation: pulso 1.8s ease-out infinite;
+    }
+    /* Código de retirada: aparece saindo do desfoque */
+    .codigo.revelando {
+      animation: revelar 0.7s var(--suave);
+    }
+    .ajuda-retirada summary {
+      list-style: none;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: fit-content;
+    }
+    .ajuda-retirada summary::-webkit-details-marker {
+      display: none;
+    }
+    .ajuda-retirada summary::before {
+      content: "›";
+      font-size: 20px;
+      line-height: 1;
+      transition: transform 0.25s var(--suave);
+    }
+    .ajuda-retirada[open] summary::before {
+      transform: rotate(90deg);
+    }
+    .ajuda-retirada[open] p {
+      animation: surgir 0.3s var(--suave);
+    }
+    /* Entrada da página */
+    .abertura > * {
+      animation: surgir 0.6s var(--suave) backwards;
+    }
+    .abertura p {
+      animation-delay: 0.08s;
+    }
+    .catalogo .produto {
+      animation: surgir 0.6s var(--suave) backwards;
+    }
+    .catalogo .produto:nth-child(1) { animation-delay: 0.12s; }
+    .catalogo .produto:nth-child(2) { animation-delay: 0.2s; }
+    .catalogo .produto:nth-child(3) { animation-delay: 0.28s; }
+    .conteudo > .resumo {
+      animation: surgir 0.6s 0.34s var(--suave) backwards;
+    }
+    @keyframes surgir {
+      from { opacity: 0; transform: translateY(12px); }
+    }
+    @keyframes estalo {
+      0% { opacity: 0; transform: scale(0.4); }
+      60% { opacity: 1; transform: scale(1.15); }
+    }
+    @keyframes revelar {
+      from { opacity: 0; filter: blur(8px); letter-spacing: 14px; }
+    }
+    @keyframes trocar {
+      from { opacity: 0; transform: translateY(6px); }
+    }
+    @keyframes pulso {
+      0% { box-shadow: 0 0 0 0 currentColor; }
+      70%, 100% { box-shadow: 0 0 0 7px transparent; }
+    }
+    @keyframes balancar {
+      0%, 100% { transform: rotate(0); }
+      15% { transform: rotate(16deg); }
+      35% { transform: rotate(-14deg); }
+      55% { transform: rotate(9deg); }
+      75% { transform: rotate(-5deg); }
+    }
+    /* Quem pediu menos movimento no sistema não vê animações */
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        animation-delay: 0s !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+
     @media (max-width: 1000px) {
     .conteudo {
       grid-template-columns: 1fr;
@@ -270,6 +582,10 @@
     .cabecalho {
       align-items: flex-start;
       flex-direction: column;
+      position: static; /* no celular o cabeçalho é alto: rola junto com a página */
+    }
+    .cabecalho::before {
+      display: none;
     }
     }
   </style>
@@ -279,12 +595,18 @@
   <header class="container cabecalho">
     <div class="marca">imagina<span>.</span></div>
     <span class="modo">Projeto Armário · Pagamento simulado</span>
+    <nav class="navegacao" id="navegacao" aria-label="Navegação da loja" hidden>
+      <button class="secundario" type="button" id="nav-loja" aria-current="page">Loja</button>
+      <button class="secundario" type="button" id="nav-pedidos">Meus pedidos</button>
+      <button class="secundario sino" type="button" id="nav-avisos"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg> Avisos<span class="contador" id="contador-avisos" aria-hidden="true" hidden></span></button>
+    </nav>
     <div class="conta" id="area-conta" hidden>
       <span class="modo" id="saudacao"></span>
       <button class="secundario botao-curto" id="botao-sair" type="button">Sair</button>
     </div>
   </header>
   <main class="container">
+    <div id="pagina-loja">
     <section class="abertura">
       <h1>Escolha aqui.<br>Retire em nossos lockers.</h1>
       <p>Trabalhamos com produtos e estampas sazonais, por aqui nunca falta imaginação! 
@@ -351,27 +673,28 @@
             <span id="nome-escolhido">Escolha um produto</span>
             <strong id="preco-escolhido">—</strong>
           </div>
-          <p class="ajuda">Ao confirmar, reservamos uma porta do armário e mostramos seu código. Se todas estiverem ocupadas, você entra na fila e recebe um aviso quando chegar sua vez. Não há cobrança.</p>
+          <p class="ajuda">Confirme para reservar uma porta ou entrar na fila. Não há cobrança.</p>
           <button class="primario" id="botao-pagar" type="submit" disabled>Simular pagamento</button>
           <p class="ajuda" id="erro-pagamento" role="alert" hidden></p>
         </form>
         <section id="confirmacao" aria-label="Confirmação do pedido" aria-live="polite" hidden>
           <p class="aprovado">Pagamento simulado aprovado!</p>
           <p id="resumo-confirmado"></p>
-          <p class="ajuda">Acompanhe em Meus pedidos, logo abaixo: a porta, o código e a posição na fila ficam lá.</p>
+          <button class="primario" id="ver-pedidos" type="button" style="margin-bottom: 8px">Acompanhar pedido</button>
           <button class="secundario" id="nova-compra" type="button">Iniciar outra compra</button>
-        </section>
-        <!-- Pedidos do cliente: dá para voltar aqui a qualquer hora e gerar um código novo -->
-        <section id="meus-pedidos" aria-labelledby="titulo-meus-pedidos" hidden>
-          <h2 id="titulo-meus-pedidos">Meus pedidos</h2>
-          <p class="ajuda">Por segurança a loja não guarda seu código. Cada vez que você pede para ver, geramos um novo e o anterior para de funcionar.</p>
-          <ul class="lista-pedidos" id="lista-pedidos" aria-live="polite"></ul>
-          <h2>Avisos</h2>
-          <p class="ajuda">Mensagens que enviaríamos por e-mail.</p>
-          <ul class="lista-pedidos" id="lista-avisos"></ul>
         </section>
       </aside>
     </div>
+    </div>
+    <section class="resumo pagina-cliente" id="meus-pedidos" aria-labelledby="titulo-meus-pedidos" hidden>
+      <h2 id="titulo-meus-pedidos">Meus pedidos</h2>
+      <ul class="lista-pedidos" id="lista-pedidos" aria-live="polite"></ul>
+      <details class="ajuda-retirada"><summary>Ajuda com o código de retirada</summary><p>Quando gerar outro código, o anterior deixa de funcionar. Aguarde o pedido ficar pronto, digite o código no armário e aperte #.</p></details>
+    </section>
+    <section class="resumo pagina-cliente" id="pagina-avisos" aria-labelledby="titulo-avisos" hidden>
+      <h2 id="titulo-avisos">Avisos</h2>
+      <ul class="lista-pedidos" id="lista-avisos"></ul>
+    </section>
   </main>
   <footer class="container">Produtos fictícios · Protótipo de compra e retirada</footer>
   <noscript>Ative o JavaScript no navegador para testar a compra simulada.</noscript>

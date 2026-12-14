@@ -262,6 +262,199 @@ footer {
   overflow: hidden;
   clip-path: inset(50%);
 }
+/* ---------- Polimento: movimento, hover e vidro (mesmas cores do painel) ---------- */
+:root {
+  --suave: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --sombra-neutra: 0 18px 36px -20px rgba(39, 38, 51, 0.28);
+}
+body {
+  overflow-x: clip; /* a faixa de vidro do cabeçalho ocupa a largura toda */
+}
+/* Cabeçalho fixo com fundo de vidro fosco */
+.cabecalho {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  transition: padding 0.3s var(--suave);
+}
+.cabecalho::before {
+  content: "";
+  position: absolute;
+  inset: 0 calc(50% - 50vw);
+  z-index: -1;
+  background: rgba(246, 244, 239, 0.72);
+  backdrop-filter: saturate(1.6) blur(14px);
+  -webkit-backdrop-filter: saturate(1.6) blur(14px);
+  transition: box-shadow 0.3s var(--suave);
+}
+.cabecalho.rolou {
+  padding: 14px 0;
+}
+.cabecalho.rolou::before {
+  box-shadow: 0 10px 30px -18px rgba(39, 38, 51, 0.35);
+}
+.marca span {
+  display: inline-block;
+  transition: transform 0.35s var(--suave);
+}
+.marca:hover span {
+  transform: translateY(-4px) scale(1.25);
+}
+/* Botões */
+.botao {
+  transition: background-color 0.2s, color 0.2s, border-color 0.2s, box-shadow 0.25s var(--suave), transform 0.15s var(--suave);
+}
+button:hover:not(:disabled) {
+  filter: none;
+}
+.botao:hover:not(:disabled) {
+  background: #5d3b9c;
+  border-color: #5d3b9c;
+  box-shadow: 0 8px 18px -8px rgba(81, 50, 136, 0.6);
+  transform: translateY(-1px);
+}
+.botao.leve:hover:not(:disabled) {
+  background: #e6dbf6;
+  border-color: #c4b2e6;
+  color: #513288;
+  box-shadow: 0 6px 14px -8px rgba(81, 50, 136, 0.45);
+}
+button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+#destravar-teclado:not([hidden]) {
+  animation: chamar 2s ease-out infinite;
+}
+/* Mensagem após uma ação: aparece de novo a cada resultado */
+.mensagem {
+  transition: background-color 0.3s, color 0.3s;
+}
+.mensagem.nova {
+  animation: surgir 0.35s var(--suave);
+}
+.mensagem.erro.nova {
+  animation: tremer 0.4s ease-in-out;
+}
+/* "Atualizado": bolinha verde de ao vivo */
+#sincronizacao {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+#sincronizacao::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #719d87;
+  color: #719d87;
+  animation: pulso 2s ease-out infinite;
+}
+/* Portas */
+.porta {
+  transition: transform 0.3s var(--suave), box-shadow 0.3s var(--suave), border-left-color 0.4s;
+}
+.porta:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--sombra-neutra);
+}
+.porta.mudou {
+  animation: destacar 1.2s var(--suave);
+}
+.etiqueta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.etiqueta.amarela::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: pulso 1.6s ease-out infinite;
+}
+.caracteristica strong {
+  transition: color 0.3s;
+}
+.porta.operando .caracteristica:first-of-type strong {
+  color: #805117;
+}
+/* Pedidos */
+tbody tr {
+  transition: background-color 0.2s;
+}
+tbody tr:hover {
+  background: #faf8fc;
+}
+tbody tr.mudou {
+  animation: realcar 1.4s ease-out;
+}
+/* Eventos novos entram por cima */
+.evento.novo {
+  animation: entrar 0.45s var(--suave);
+}
+.lista-eventos {
+  scrollbar-width: thin;
+  scrollbar-color: #d8cceb transparent;
+}
+/* Bancada */
+.controle-porta {
+  transition: background-color 0.25s, box-shadow 0.3s var(--suave);
+}
+.controle-porta:hover {
+  background: #fff;
+  box-shadow: 0 10px 24px -18px rgba(81, 50, 136, 0.5);
+}
+.simulador:not([hidden]) {
+  animation: surgir 0.4s var(--suave);
+}
+/* Entrada da página */
+.abertura > div:first-child > *, .mensagem, main > section, .colunas > .bloco {
+  animation: surgir 0.6s var(--suave) backwards;
+}
+.abertura p:last-child { animation-delay: 0.06s; }
+.mensagem { animation-delay: 0.1s; }
+main > section:first-of-type { animation-delay: 0.16s; }
+.colunas > .bloco:first-child { animation-delay: 0.24s; }
+.colunas > .bloco:last-child { animation-delay: 0.32s; }
+@keyframes surgir {
+  from { opacity: 0; transform: translateY(12px); }
+}
+@keyframes entrar {
+  from { opacity: 0; transform: translateY(-8px); }
+}
+@keyframes tremer {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-6px); }
+  40% { transform: translateX(5px); }
+  60% { transform: translateX(-3px); }
+  80% { transform: translateX(2px); }
+}
+@keyframes pulso {
+  0% { box-shadow: 0 0 0 0 currentColor; }
+  70%, 100% { box-shadow: 0 0 0 7px transparent; }
+}
+@keyframes destacar {
+  0% { box-shadow: 0 0 0 0 rgba(106, 73, 190, 0.45); }
+  100% { box-shadow: 0 0 0 14px rgba(106, 73, 190, 0); }
+}
+@keyframes realcar {
+  from { background: #efe7fa; }
+}
+@keyframes chamar {
+  0% { box-shadow: 0 0 0 0 rgba(81, 50, 136, 0.5); }
+  70%, 100% { box-shadow: 0 0 0 10px rgba(81, 50, 136, 0); }
+}
+/* Quem pediu menos movimento no sistema não vê animações */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0s !important;
+    transition-duration: 0.01ms !important;
+  }
+}
 /* Em telas menores a lista de eventos fica abaixo dos pedidos. */
 @media (max-width: 1000px) {
   .colunas {
@@ -275,6 +468,12 @@ footer {
   .abertura, .cabecalho, .titulo-secao {
     align-items: flex-start;
     flex-direction: column;
+  }
+  .cabecalho {
+    position: static;
+  }
+  .cabecalho::before {
+    display: none;
   }
   .container {
     width: calc(100% - 28px);

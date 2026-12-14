@@ -11,6 +11,16 @@ const bancada = document.querySelector(".simulador");
 let ultimaVersao = "";
 let atualizando = false;
 let executandoAcao = false;
+// Só para as animações: o que mudou desde a última tela ganha um destaque rápido
+let primeiraTela = true;
+const resumoAnterior = new Map(); // "porta-1" / "pedido-abc" -> situação desenhada antes
+const eventosVistos = new Set();
+
+function mudouDesdeAntes(chave, situacao) {
+  const antes = resumoAnterior.get(chave);
+  resumoAnterior.set(chave, situacao);
+  return !primeiraTela && antes !== undefined && antes !== situacao;
+}
 
 /* 2. Pontos de integração com o backend (rotas em docs/contratos.md).
  * A senha do lojista é pedida pelo navegador ao abrir /painel e reenviada sozinha.
@@ -132,6 +142,10 @@ function desenharPortas(portas) {
       ocupacao = "Em operação";
       cor = "etiqueta amarela";
     }
+    const situacao = porta.estado + "|" + (porta.operacao ? porta.operacao.tipo : "") + "|" + porta.pedido_id;
+    if (mudouDesdeAntes("porta-" + porta.id, situacao)) {
+      classe += " mudou";
+    }
     const cartao = criarTexto("article", "", classe);
     const topo = criarTexto("div", "", "topo-porta");
     topo.append(criarTexto("h3", "Porta " + porta.id), criarTexto("span", ocupacao, cor));
@@ -192,6 +206,9 @@ function desenharPedidos(pedidos, portas) {
       textoPorta = String(portaEmOperacao.id);
     }
     linha.append(criarTexto("td", textoStatus), criarTexto("td", textoPorta));
+    if (mudouDesdeAntes("pedido-" + pedido.id, textoStatus)) {
+      linha.classList.add("mudou");
+    }
     const celulaAcao = document.createElement("td");
     if (portaEmOperacao) {
       celulaAcao.textContent = "Aguarde o fechamento";
@@ -218,6 +235,11 @@ function desenharEventos(eventos) {
     if (evento.nivel === "alerta") {
       classe += " alerta";
     }
+    const chave = evento.quando + "|" + evento.detalhe;
+    if (!primeiraTela && !eventosVistos.has(chave)) {
+      classe += " novo";
+    }
+    eventosVistos.add(chave);
     const item = criarTexto("li", "", classe);
     const data = new Date(evento.quando);
     const horario = criarTexto("time", data.toLocaleTimeString("pt-BR"));
@@ -275,6 +297,7 @@ async function atualizarPainel() {
       botaoReiniciar.hidden = !dados.demo;
       botaoTeclado.hidden = dados.teclado_bloqueado_por === 0;
       ultimaVersao = versao;
+      primeiraTela = false;
       if (acaoAtiva) {
         const substituto = document.querySelector('[data-acao="' + acaoAtiva + '"][data-id="' + idAtivo + '"]');
         if (substituto && !substituto.disabled) {
@@ -291,8 +314,15 @@ async function atualizarPainel() {
 }
 
 function mostrarMensagem(texto, erro = false) {
+  const repetida = mensagem.textContent === texto && mensagem.classList.contains("erro") === erro;
   mensagem.textContent = texto;
   mensagem.classList.toggle("erro", erro);
+  if (!repetida) {
+    // recomeça a animação de entrada (o mesmo erro a cada segundo não fica tremendo)
+    mensagem.classList.remove("nova");
+    void mensagem.offsetWidth;
+    mensagem.classList.add("nova");
+  }
 }
 
 /* 5. Cliques. O mesmo ouvinte atende também aos botões criados depois pelo JS. */
@@ -346,6 +376,11 @@ botaoReiniciar.addEventListener("click", function () {
 botaoTeclado.addEventListener("click", function () {
   executarAcao("teclado", 0);
 });
+
+// Cabeçalho de vidro fica mais baixo e ganha sombra quando a página rola
+window.addEventListener("scroll", function () {
+  document.querySelector(".cabecalho").classList.toggle("rolou", window.scrollY > 8);
+}, { passive: true });
 
 atualizarPainel();
 setInterval(function () {
