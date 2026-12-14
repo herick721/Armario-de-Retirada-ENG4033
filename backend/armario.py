@@ -14,6 +14,8 @@ Fluxo (os status estão em estados.py):
               porta fechou          -> RETIRADO (só aqui o código morre)
               não fechou a tempo    -> volta a PRONTO, o MESMO código continua valendo
   Expiração   prazo passou -> EXPIRADO; Recolher -> RECOLHENDO -> DEVOLVIDO
+  Emergência  código mestre no teclado ou botão do painel: abre ou tranca
+              portas sem mexer nos pedidos (vira evento para o lojista)
 
 A chave de cada porta só dá um clique quando a porta fecha, e o firmware só
 conta o clique com a porta destravada: DOOR n CLOSED quer dizer "destravou,
@@ -23,7 +25,8 @@ backend desfaz a operação (pode ser que a porta nem abriu, ou que ficou aberta
 vira alerta para o lojista conferir).
 
 Tudo que importa fica no banco (status + `desde`); a memória só guarda
-quando o LCD deve voltar ao repouso. Um único lock (RLock) em volta de cada
+quando o LCD deve voltar ao repouso, o que está na contagem do bloqueio e
+quais portas a emergência destravou. Um único lock (RLock) em volta de cada
 operação garante que a thread da serial, a das tarefas e as rotas da API
 não pisam uma na outra, e que duas compras não pegam a mesma porta.
 """
@@ -48,6 +51,8 @@ class Armario:
         self.ponte = ponte
         self._lock = threading.RLock()
         self._lcd_repouso_em = None  # quando a mensagem temporária do LCD acaba
+        self._contagem_no_lcd = None  # segundos do bloqueio mostrados agora (None = LCD mostra outra coisa)
+        self._emergencia_ate = {}     # porta -> até quando a emergência a deixou destravada
 
     # ================= loja =================
 
@@ -129,8 +134,61 @@ class Armario:
         with self._lock:
             codigos.destravar_teclado()
             db.registrar_evento("TECLADO_DESTRAVADO", "liberado pelo lojista")
-            self._enviar_sem_falhar(msg.lcd(msg.REPOUSO))
-            self._lcd_repouso_em = None
+            self._lcd_ocioso()
+
+    # ================= emergência =================
+
+    def abrir_emergencia(self, porta_id: int | None, origem: str = "painel") -> list[int]:
+        """Destrava uma porta (ou todas, com None) sem operação. O firmware tranca
+        no clique de fechar ou em TRAVA_FIRMWARE s. Devolve as portas destravadas."""
+        with self._lock:
+            self._exigir_arduino()
+            agora = db.agora()
+            abertas = []
+            for porta in self._portas(porta_id):
+                if db.operacao_na_porta(porta):
+                    continue  # já está destravada para depósito/retirada/recolha
+                self._enviar(f"UNLOCK {porta}")
+                self._emergencia_ate[porta] = agora + timedelta(seconds=config.TEMPO_PARA_FECHAR)
+                abertas.append(porta)
+                ocupante = db.pedido_na_porta(porta)
+                extra = f" (tem o pedido {ocupante['_id']}, {ocupante['status']})" if ocupante else ""
+                db.registrar_evento("ALERTA_ABERTURA_EMERGENCIA", f"{origem} abriu a porta {porta}{extra}",
+                                    porta_id=porta, pedido_id=ocupante["_id"] if ocupante else None)
+            return abertas
+
+    def trancar_emergencia(self, porta_id: int | None, origem: str = "painel") -> list[int]:
+        """Tranca uma porta (ou todas, com None) na hora. Operação em andamento é desfeita."""
+        with self._lock:
+            self._exigir_arduino()
+            portas = self._portas(porta_id)
+            self._enviar("LOCK" if porta_id is None else f"LOCK {porta_id}")
+            for porta in portas:
+                self._emergencia_ate.pop(porta, None)
+                pedido = db.operacao_na_porta(porta)
+                if pedido:
+                    self._operacao_falhou(pedido, f"{origem} trancou a porta", conferir=True)
+            db.registrar_evento("TRANCAMENTO_EMERGENCIA",
+                                f"{origem} trancou {self._quais(porta_id)}", porta_id=porta_id)
+            return portas
+
+    def portas_em_emergencia(self) -> list[int]:
+        with self._lock:
+            agora = db.agora()
+            return sorted(p for p, ate in self._emergencia_ate.items() if ate > agora)
+
+    def abrir_emergencia_painel(self, porta_id: int | None) -> list[int]:
+        with self._lock:
+            abertas = self.abrir_emergencia(porta_id)
+            if abertas:
+                self._lcd_temporario(msg.lcd(msg.LOJA_ABRIU, quais=self._quais(porta_id)))
+            return abertas
+
+    def trancar_emergencia_painel(self, porta_id: int | None) -> list[int]:
+        with self._lock:
+            portas = self.trancar_emergencia(porta_id)
+            self._lcd_temporario(msg.lcd(msg.LOJA_TRANCOU, quais=self._quais(porta_id)))
+            return portas
 
     # ================= Arduino =================
 
@@ -138,21 +196,26 @@ class Armario:
         """HELLO: o Arduino (re)iniciou e trancou tudo. Operações em andamento são desfeitas."""
         with self._lock:
             db.registrar_evento("ARDUINO_LIGOU", linha)
+            self._emergencia_ate.clear()
             for porta_id in config.PORTAS:
                 pedido = db.operacao_na_porta(porta_id)
                 if pedido:
                     self._operacao_falhou(pedido, "Arduino reiniciou", conferir=True)
-            self._enviar_sem_falhar(msg.lcd(msg.REPOUSO))
-            self._lcd_repouso_em = None
+            self._lcd_ocioso()  # repouso, ou a contagem se o teclado ainda está bloqueado
 
     def codigo_digitado(self, codigo: str) -> None:
         # O código digitado NUNCA vai para o log: o painel não pode ver códigos.
         with self._lock:
             bloqueio = codigos.segundos_de_bloqueio()
-            if bloqueio:
+            # Bloqueado, o teclado ainda confere poucos códigos, e só o mestre vale.
+            # Acabadas as tentativas, nem o mestre é conferido: não dá para chutá-lo.
+            if bloqueio and not (codigos.gastar_tentativa_no_bloqueio() and codigos.eh_codigo_mestre(codigo)):
                 db.registrar_evento("TENTATIVA_BLOQUEADA", f"teclado bloqueado por mais {bloqueio}s")
                 self._enviar_sem_falhar("BEEP ERR")
-                self._lcd_temporario(msg.lcd(msg.BLOQUEADO, segundos=bloqueio), bloqueio)
+                self._mostrar_contagem(bloqueio)
+                return
+            if codigos.eh_codigo_mestre(codigo):
+                self._codigo_mestre()
                 return
 
             pedido, motivo = codigos.identificar(codigo)
@@ -189,7 +252,8 @@ class Armario:
                     estados.aplicar(pedido, "retirar", retirado_em=agora, codigo_hmac=None)  # o código morre aqui
                 else:  # RECOLHENDO
                     estados.aplicar(pedido, "recolher", codigo_hmac=None)
-            self._enviar_sem_falhar(msg.lcd(msg.REPOUSO))
+            self._emergencia_ate.pop(porta_id, None)
+            self._lcd_ocioso()
             self._avancar_fila()  # se a porta ficou vazia, a fila pode andar
 
     # ================= tarefas periódicas =================
@@ -202,7 +266,12 @@ class Armario:
             # porta destravada sem clique de fechar: o firmware já trancou, desfaz
             for pedido in db.operacoes_vencidas(agora - timedelta(seconds=config.TEMPO_PARA_FECHAR)):
                 self._operacao_falhou(pedido, f"porta não fechou em {config.TRAVA_FIRMWARE} s", conferir=True)
-                self._enviar_sem_falhar(msg.lcd(msg.REPOUSO))
+                self._lcd_ocioso()
+
+            # porta aberta pela emergência: o firmware já trancou sozinho
+            for porta, ate in list(self._emergencia_ate.items()):
+                if agora >= ate:
+                    del self._emergencia_ate[porta]
 
             # prazo de retirada
             for pedido in db.listar_vencidos(agora):
@@ -223,8 +292,15 @@ class Armario:
 
             # LCD volta ao repouso depois de mensagem temporária
             if self._lcd_repouso_em and agora >= self._lcd_repouso_em:
-                self._lcd_repouso_em = None
-                self._enviar_sem_falhar(msg.lcd(msg.REPOUSO))
+                self._lcd_ocioso()
+
+            # contagem do bloqueio: o LCD mostra os segundos passando
+            if self._contagem_no_lcd is not None:
+                restante = codigos.segundos_de_bloqueio()
+                if restante == 0:
+                    self._lcd_ocioso()
+                elif restante != self._contagem_no_lcd:
+                    self._mostrar_contagem(restante)
 
             # rede de segurança: depois de um reinício, por exemplo
             self._avancar_fila()
@@ -252,6 +328,35 @@ class Armario:
             return self._destravar(pedido, msg.RETIRADA)
 
     # ================= internos =================
+
+    def _codigo_mestre(self) -> None:
+        """Teclado: abre todas as portas, ou tranca todas se alguma estiver destravada."""
+        codigos.registrar_acerto()  # o mestre também libera o teclado bloqueado
+        try:
+            if self._alguma_destravada():
+                self.trancar_emergencia(None, origem="código mestre")
+                self._lcd_temporario(msg.lcd(msg.MESTRE_TRANCOU))
+            else:
+                self.abrir_emergencia(None, origem="código mestre")
+                self._lcd_temporario(msg.lcd(msg.MESTRE_ABRIU))
+            self._enviar_sem_falhar("BEEP OK")
+        except (ConnectionError, OperacaoRecusada):
+            self._lcd_temporario(msg.lcd(msg.FALHA))
+
+    def _alguma_destravada(self) -> bool:
+        return bool(self.portas_em_emergencia()) or any(db.operacao_na_porta(p) for p in config.PORTAS)
+
+    @staticmethod
+    def _portas(porta_id: int | None) -> list[int]:
+        if porta_id is None:
+            return list(config.PORTAS)
+        if porta_id not in config.PORTAS:
+            raise OperacaoRecusada(f"porta {porta_id} não existe")
+        return [porta_id]
+
+    @staticmethod
+    def _quais(porta_id: int | None) -> str:
+        return "todas as portas" if porta_id is None else f"porta {porta_id}"
 
     def _buscar(self, pedido_id: str) -> dict:
         pedido = db.buscar_pedido(pedido_id)
@@ -343,7 +448,7 @@ class Armario:
         if bloqueio:
             db.registrar_evento("ALERTA_TECLADO_BLOQUEADO",
                                 f"{bloqueio}s após {config.ERROS_PARA_BLOQUEAR} erros")
-            self._lcd_temporario(msg.lcd(msg.BLOQUEADO, segundos=bloqueio), bloqueio)
+            self._mostrar_contagem(bloqueio)
         elif motivo == "nao_pronto":
             self._lcd_temporario(msg.lcd(msg.NAO_PRONTO))
         else:
@@ -353,8 +458,25 @@ class Armario:
         self._enviar_sem_falhar(comando)
         self._lcd_repouso_em = db.agora() + timedelta(seconds=segundos or config.TEMPO_MENSAGEM_LCD)
 
+    def _mostrar_contagem(self, segundos: int) -> None:
+        """Bloqueio no LCD. verificar_prazos atualiza a cada segundo até acabar."""
+        self._enviar_sem_falhar(msg.lcd(msg.BLOQUEADO, segundos=segundos))
+        self._contagem_no_lcd = segundos
+        self._lcd_repouso_em = None
+
+    def _lcd_ocioso(self) -> None:
+        """Nada acontecendo: contagem se o teclado está bloqueado, senão o repouso."""
+        bloqueio = codigos.segundos_de_bloqueio()
+        if bloqueio:
+            self._mostrar_contagem(bloqueio)
+        else:
+            self._enviar_sem_falhar(msg.lcd(msg.REPOUSO))
+            self._lcd_repouso_em = None
+
     def _enviar(self, comando: str) -> None:
         self.ponte.enviar(comando)
+        if comando.startswith("LCD "):
+            self._contagem_no_lcd = None  # outra mensagem tomou o LCD
 
     def _enviar_sem_falhar(self, comando: str) -> None:
         try:

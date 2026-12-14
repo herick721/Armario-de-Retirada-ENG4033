@@ -49,7 +49,7 @@ const unsigned long TEMPO_CONFIRMA_FECHADA = 0;      // tranca na hora do click 
 // ---------- protocolo I2C (igual no sketch do A) ----------
 // O A manda 2 bytes: comando e argumento.
 const byte CMD_DESTRAVAR = 'U';  // argumento: numero da porta (1 ou 2)
-const byte CMD_TRANCAR   = 'L';  // tranca tudo que esta destravado
+const byte CMD_TRANCAR   = 'L';  // argumento: numero da porta, ou 0 para trancar tudo
 const byte CMD_CIENTE    = 'R';  // o A ja viu que o B reiniciou
 // O A pede 2 bytes: o estado e o estado invertido (para conferir).
 //   bit 0 e 1: porta 1 e 2 fechou (click) depois da ultima destrava
@@ -184,6 +184,8 @@ void aoPedir() {
 void executar(byte cmd, byte arg) {
   if (cmd == CMD_DESTRAVAR && arg >= 1 && arg <= NUM_PORTAS) {
     destravar(arg - 1);
+  } else if (cmd == CMD_TRANCAR && arg >= 1 && arg <= NUM_PORTAS) {
+    if (portas[arg - 1].trava != TRANCADA) trancar(arg - 1);
   } else if (cmd == CMD_TRANCAR) {
     trancarTudo();
   } else if (cmd == CMD_CIENTE) {

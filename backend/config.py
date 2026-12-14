@@ -5,6 +5,8 @@ no terminal (veja backend/README.md). Os valores padrão servem só para
 desenvolvimento. Os prazos também vêm do ambiente para dar para encurtar
 tudo na demonstração (ex.: PRAZO_RETIRADA_MIN=2).
 """
+import hashlib
+import hmac
 import os
 import sys
 
@@ -57,6 +59,20 @@ BLOQUEIO_INICIAL = 60       # segundos; dobra a cada novo bloqueio
 BLOQUEIO_MAXIMO = 15 * 60
 ZERAR_ERROS_APOS = 15 * 60  # sem errar por 15 min, o contador de erros zera
 ZERAR_BLOQUEIOS_APOS = 30 * 60
+TENTATIVAS_NO_BLOQUEIO = 3  # códigos que o teclado bloqueado ainda confere (só o mestre vale)
+
+# ---------- código mestre ----------
+# 6 dígitos do lojista para emergência: digitado no teclado, abre todas as
+# portas (ou tranca todas, se alguma estiver destravada) e libera o teclado
+# bloqueado. Vem do ambiente (CODIGO_MESTRE=246810) e o backend só guarda o
+# HMAC, como os códigos dos clientes. Sem a variável, não existe código mestre.
+_mestre = os.getenv("CODIGO_MESTRE", "")
+if _mestre and not (len(_mestre) == 6 and _mestre.isdigit()):
+    print("AVISO: CODIGO_MESTRE precisa ter 6 dígitos; código mestre desligado.", file=sys.stderr)
+    _mestre = ""
+CODIGO_MESTRE_HMAC = (hmac.new(SECRET_KEY.encode(), _mestre.encode(), hashlib.sha256).hexdigest()
+                      if _mestre else None)
+del _mestre
 
 # ---------- contas de cliente ----------
 DURACAO_SESSAO_DIAS = 7

@@ -14,7 +14,8 @@ RAIZ = PASTA.parents[1]
 sim = subprocess.Popen([str(PASTA / "sim")], stdin=subprocess.PIPE,
                        stdout=subprocess.PIPE, text=True, bufsize=1)
 pty = sim.stdout.readline().split()[1]
-os.environ.update(SERIAL_PORT=pty, PAINEL_SENHA="senha-teste", SECRET_KEY="x" * 32)
+MESTRE = "246810"
+os.environ.update(SERIAL_PORT=pty, PAINEL_SENHA="senha-teste", SECRET_KEY="x" * 32, CODIGO_MESTRE=MESTRE)
 sys.path.insert(0, str(RAIZ))
 
 import mongomock
@@ -205,6 +206,49 @@ with TestClient(app) as c:
     esperar(rf"\[SERVO {porta2}\] {TRANCADA}", 1, t)
     esperar_status(pid2, "PRONTO")
     print("  ok: o clique cedo foi ignorado; o seguinte fechou e virou PRONTO")
+
+    t = etapa("11. código mestre no teclado: abre as duas portas; digitado de novo, tranca as duas (LOCK)")
+    cmd("TECLAS " + MESTRE + "#")
+    esperar(r"\[SERVO 1\] %d" % DESTRAVADA, 3, t)
+    esperar(r"\[SERVO 2\] %d" % DESTRAVADA, 3, t)
+    esperar(r"\[LCD\] Codigo mestre\s*\|Portas abertas", 3, t)
+    assert status(pid2) == "PRONTO"  # o pedido da porta 2 não muda, só vira alerta
+    assert "ALERTA_ABERTURA_EMERGENCIA" in eventos()
+    t = time.time(); cmd("TECLAS " + MESTRE + "#")
+    esperar(r"\[SERVO 1\] %d" % TRANCADA, 3, t)
+    esperar(r"\[SERVO 2\] %d" % TRANCADA, 3, t)
+    esperar(r"\[LCD\] Codigo mestre\s*\|Portas trancadas", 3, t)
+    nao_aparece(r"DOOR", 0.3, t)  # trancar por comando não é clique
+    print("  ok")
+
+    t = etapa("12. emergência pelo painel: abre e tranca uma porta, depois todas")
+    r = c.post("/api/emergencia/abrir", json={"porta": 1}, auth=AUTH); assert r.json() == {"abertas": [1]}, r.text
+    esperar(r"\[SERVO 1\] %d" % DESTRAVADA, 2, t)
+    esperar(r"\[LCD\] Loja abriu\s*\|porta 1", 2, t)
+    t = time.time(); r = c.post("/api/emergencia/trancar", json={"porta": 1}, auth=AUTH); assert r.status_code == 200
+    esperar(r"\[SERVO 1\] %d" % TRANCADA, 2, t)
+    t = time.time(); c.post("/api/emergencia/abrir", json={}, auth=AUTH)
+    esperar(r"\[SERVO 2\] %d" % DESTRAVADA, 2, t)
+    clicar(2, depois_de=1.1)  # alguém fecha a porta 2: tranca sozinha
+    esperar(r"\[SERVO 2\] %d" % TRANCADA, 2, t + 1)
+    t = time.time(); c.post("/api/emergencia/trancar", json={}, auth=AUTH)
+    esperar(r"\[SERVO 1\] %d" % TRANCADA, 2, t)
+    esperar(r"\[LCD\] Loja trancou\s*\|todas as portas", 2, t)
+    print("  ok")
+
+    t = etapa("13. 3 erros: LCD conta os segundos do bloqueio; o código mestre ainda abre e libera o teclado")
+    for _ in range(3):
+        t2 = time.time(); cmd("TECLAS 000000#"); esperar(r"\[SOM\] 400", 3, t2); time.sleep(0.3)
+    esperar(r"\[LCD\] Bloqueado\s*\|Aguarde 60s", 3, t)
+    esperar(r"\[LCD\] Bloqueado\s*\|Aguarde 59s", 2.5, t)
+    esperar(r"\[LCD\] Bloqueado\s*\|Aguarde 58s", 2.5, t)
+    t = time.time(); cmd("TECLAS " + MESTRE + "#")
+    esperar(r"\[SERVO 1\] %d" % DESTRAVADA, 3, t)
+    assert c.get("/api/painel", auth=AUTH).json()["teclado_bloqueado_por"] == 0
+    t = time.time(); cmd("TECLAS " + MESTRE + "#")
+    esperar(r"\[SERVO 1\] %d" % TRANCADA, 3, t)
+    esperar(r"\[LCD\] Digite o codigo", 8, t)
+    print("  ok")
 
     invalidas = [e["detalhe"] for e in banco.eventos.find({"tipo": {"$in": ["MENSAGEM_INVALIDA", "ERRO_INTERNO"]}})]
     assert not invalidas, invalidas

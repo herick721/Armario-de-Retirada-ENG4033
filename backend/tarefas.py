@@ -1,15 +1,16 @@
 """Tarefas que rodam sozinhas, numa thread separada do servidor web.
 
-A cada 1 s chama Armario.verificar_prazos(), que cuida de tudo que depende
+A cada 0,25 s chama Armario.verificar_prazos(), que cuida de tudo que depende
 do relógio: porta destravada que não fechou a tempo, prazo de retirada
-vencido, lojista atrasado para depositar, LCD voltando ao repouso e a fila
-andando. A consulta é barata, então não precisa de
-intervalos diferentes para cada coisa.
+vencido, lojista atrasado para depositar, LCD voltando ao repouso, contagem
+do bloqueio no LCD e a fila andando. A consulta é barata, então não precisa de
+intervalos diferentes para cada coisa. Com 0,25 s a contagem do bloqueio
+nunca pula um segundo (com 1 s, um atraso pequeno da thread pulava).
 """
 import threading
 import time
 
-INTERVALO = 1  # segundo
+INTERVALO = 0.25  # segundo
 
 
 class Tarefas:

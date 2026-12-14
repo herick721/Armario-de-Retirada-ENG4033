@@ -220,6 +220,32 @@ def test_bloqueio_dobra_ate_o_maximo(c):
     assert duracoes[-1] == "LCD Bloqueado|Aguarde 900s"
 
 
+def test_lcd_mostra_os_segundos_do_bloqueio_passando(c):
+    for _ in range(3):
+        c.ponte.tratar_linha("CODE 000000")
+    c.enviados.clear()
+    passar(c, 1)
+    passar(c, 1)
+    assert c.enviados == ["LCD Bloqueado|Aguarde 59s", "LCD Bloqueado|Aguarde 58s"]
+    passar(c, 0.2)  # mesmo segundo: não reenvia
+    assert len(c.enviados) == 2
+    passar(c, 58)
+    assert c.enviados[-1] == "LCD Digite o codigo|e aperte #"
+    passar(c, 1)
+    assert c.enviados[-1] == "LCD Digite o codigo|e aperte #" and len(c.enviados) == 3
+
+
+def test_operacao_durante_o_bloqueio_nao_e_apagada_pela_contagem(c):
+    p = comprar(cliente_logado(c))
+    for _ in range(3):
+        c.ponte.tratar_linha("CODE 000000")
+    c.post(f"/api/pedidos/{p['id']}/depositar", auth=SENHA)
+    passar(c, 1)
+    assert c.enviados[-1] == "LCD Porta 1 aberta|Deposite e feche"
+    c.ponte.tratar_linha("DOOR 1 CLOSED")
+    assert c.enviados[-1].startswith("LCD Bloqueado|Aguarde")  # volta para a contagem
+
+
 def test_erro_antigo_nao_prejudica_o_proximo_cliente(c):
     c.ponte.tratar_linha("CODE 000000")
     db.avancar_relogio(config.ZERAR_ERROS_APOS + 1)
@@ -300,3 +326,109 @@ def test_arduino_reinicia_e_operacao_em_andamento_e_desfeita(c):
     assert status(c, p["id"]) == "PRONTO"  # o código continua valendo
     assert "ALERTA_RETIRADA_SEM_FECHAR" in tipos_eventos(c)  # a porta pode ter ficado aberta
     assert c.enviados[-1] == "LCD Digite o codigo|e aperte #"
+
+
+# ---------- código mestre e emergência ----------
+
+MESTRE = "246810"
+
+
+def _ligar_mestre(c, monkeypatch):
+    from backend import codigos
+    monkeypatch.setattr(config, "CODIGO_MESTRE_HMAC", codigos.calcular_hmac(MESTRE))
+
+
+def test_codigo_mestre_abre_todas_e_depois_tranca(c, monkeypatch):
+    _ligar_mestre(c, monkeypatch)
+    c.ponte.tratar_linha(f"CODE {MESTRE}")
+    assert c.enviados[:2] == ["UNLOCK 1", "UNLOCK 2"]
+    assert c.enviados[-2:] == ["LCD Codigo mestre|Portas abertas", "BEEP OK"]
+    assert tipos_eventos(c).count("ALERTA_ABERTURA_EMERGENCIA") == 2
+    assert c.get("/api/painel", auth=SENHA).json()["portas_em_emergencia"] == [1, 2]
+    c.ponte.tratar_linha(f"CODE {MESTRE}")  # alguma destravada: tranca todas
+    assert "LOCK" in c.enviados
+    assert c.enviados[-2] == "LCD Codigo mestre|Portas trancadas"
+    assert c.get("/api/painel", auth=SENHA).json()["portas_em_emergencia"] == []
+
+
+def test_porta_aberta_pela_emergencia_sai_da_lista_ao_fechar_ou_em_30s(c, monkeypatch):
+    _ligar_mestre(c, monkeypatch)
+    c.ponte.tratar_linha(f"CODE {MESTRE}")
+    c.ponte.tratar_linha("DOOR 1 CLOSED")
+    assert c.armario.portas_em_emergencia() == [2]
+    passar(c, config.TEMPO_PARA_FECHAR + 1)
+    assert c.armario.portas_em_emergencia() == []
+    c.enviados.clear()
+    c.ponte.tratar_linha(f"CODE {MESTRE}")  # nada destravado: abre de novo
+    assert c.enviados[:2] == ["UNLOCK 1", "UNLOCK 2"]
+
+
+def test_codigo_mestre_funciona_e_libera_o_teclado_bloqueado(c, monkeypatch):
+    _ligar_mestre(c, monkeypatch)
+    for _ in range(3):
+        c.ponte.tratar_linha("CODE 000000")
+    c.enviados.clear()
+    c.ponte.tratar_linha(f"CODE {MESTRE}")
+    assert "UNLOCK 1" in c.enviados
+    assert c.get("/api/painel", auth=SENHA).json()["teclado_bloqueado_por"] == 0
+
+
+def test_bloqueado_so_confere_tres_codigos_nem_o_mestre_depois(c, monkeypatch):
+    _ligar_mestre(c, monkeypatch)
+    for _ in range(3):
+        c.ponte.tratar_linha("CODE 000000")
+    for _ in range(config.TENTATIVAS_NO_BLOQUEIO):
+        c.ponte.tratar_linha("CODE 111111")
+    c.enviados.clear()
+    c.ponte.tratar_linha(f"CODE {MESTRE}")  # quem chutou já gastou as tentativas
+    assert "UNLOCK 1" not in c.enviados
+    assert c.enviados[0] == "BEEP ERR"
+    passar(c, config.BLOQUEIO_INICIAL + 1)
+    c.ponte.tratar_linha(f"CODE {MESTRE}")  # o bloqueio acabou: vale de novo
+    assert "UNLOCK 1" in c.enviados
+
+
+def test_sem_codigo_mestre_configurado_nada_abre(c):
+    assert config.CODIGO_MESTRE_HMAC is None
+    c.ponte.tratar_linha(f"CODE {MESTRE}")
+    assert c.enviados[0] == "BEEP ERR"
+
+
+def test_codigo_de_cliente_nunca_e_o_mestre(c, monkeypatch):
+    from backend import codigos
+    sequencia = iter([246810, 135790])
+    monkeypatch.setattr(codigos.secrets, "randbelow", lambda n: next(sequencia))
+    _ligar_mestre(c, monkeypatch)
+    assert codigos.gerar_codigo()[0] == "135790"
+
+
+def test_painel_abre_e_tranca_pelo_site(c):
+    r = c.post("/api/emergencia/abrir", json={"porta": 2}, auth=SENHA)
+    assert r.json() == {"abertas": [2]}
+    assert "UNLOCK 2" in c.enviados and "UNLOCK 1" not in c.enviados
+    assert c.enviados[-1] == "LCD Loja abriu|porta 2"
+    r = c.post("/api/emergencia/trancar", json={}, auth=SENHA)
+    assert r.json() == {"trancadas": [1, 2]}
+    assert "LOCK" in c.enviados
+    assert c.enviados[-1] == "LCD Loja trancou|todas as portas"
+    assert "TRANCAMENTO_EMERGENCIA" in tipos_eventos(c)
+    assert c.post("/api/emergencia/abrir", json={"porta": 7}, auth=SENHA).status_code == 409
+    assert c.post("/api/emergencia/abrir", json={}).status_code == 401
+
+
+def test_trancar_pelo_site_desfaz_operacao_em_andamento(c):
+    p = comprar(cliente_logado(c))
+    c.post(f"/api/pedidos/{p['id']}/depositar", auth=SENHA)
+    c.post("/api/emergencia/trancar", json={"porta": 1}, auth=SENHA)
+    assert "LOCK 1" in c.enviados
+    assert status(c, p["id"]) == "RESERVADO"
+    assert "ALERTA_DEPOSITO_SEM_FECHAR" in tipos_eventos(c)
+
+
+def test_abrir_pelo_site_avisa_se_a_porta_tem_pedido(c):
+    p = comprar(cliente_logado(c))
+    depositar(c, p["id"], 1)
+    c.post("/api/emergencia/abrir", json={"porta": 1}, auth=SENHA)
+    evento = c.get("/api/painel", auth=SENHA).json()["eventos"][0]
+    assert evento["tipo"] == "ALERTA_ABERTURA_EMERGENCIA" and p["id"] in evento["detalhe"]
+    assert status(c, p["id"]) == "PRONTO"  # o pedido não muda

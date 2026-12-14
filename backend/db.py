@@ -186,7 +186,8 @@ def notificacoes_de(email: str, limite: int = 10) -> list[dict]:
 # ---------- teclado (bloqueio por tentativas) ----------
 
 def ler_teclado() -> dict:
-    padrao = {"_id": 1, "erros": 0, "bloqueios": 0, "bloqueado_ate": None, "ultimo_erro": None}
+    padrao = {"_id": 1, "erros": 0, "bloqueios": 0, "bloqueado_ate": None, "ultimo_erro": None,
+              "tentativas_no_bloqueio": 0}
     return {**padrao, **(_db.teclado.find_one({"_id": 1}) or {})}
 
 

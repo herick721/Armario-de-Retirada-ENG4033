@@ -3,7 +3,7 @@
 115200 baud, texto ASCII, uma mensagem por linha terminada em \\n.
 
   Arduino -> PC: HELLO 2 | CODE 482913 | DOOR 1 CLOSED | PONG
-  PC -> Arduino: UNLOCK 1 | LCD linha1|linha2 | BEEP OK/ERR/ALARM | PING
+  PC -> Arduino: UNLOCK 1 | LOCK [1] | LCD linha1|linha2 | BEEP OK/ERR/ALARM | PING
 
 Roda em threads separadas do servidor web:
   - leitor: lê cada linha que chega e chama o handler certo;
@@ -29,6 +29,7 @@ INTERVALO_PING = 2  # segundos
 # chegar ao Arduino (ninguém injeta comando estranho pela API).
 _COMANDOS_VALIDOS = [
     re.compile(r"UNLOCK [1-%d]" % config.NUM_PORTAS),
+    re.compile(r"LOCK( [1-%d])?" % config.NUM_PORTAS),  # emergência: tranca a porta, ou todas
     re.compile(r"BEEP (OK|ERR|ALARM)"),
     re.compile(r"LCD [ -{}~]{0,16}\|[ -{}~]{0,16}"),  # ASCII imprimível sem '|', até 16 por linha
     re.compile(r"PING"),
