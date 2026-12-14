@@ -7,18 +7,20 @@ campo `desde`, então nada importante vive só na memória: se o servidor
 reiniciar no meio de uma operação, a tarefa de prazos desfaz sozinha.
 
     compra -> NA_FILA --reservar--> RESERVADO --iniciar_deposito--> DEPOSITANDO
-                                        ^                               |  porta abriu e fechou
+                                        ^                               |  porta fechou (clique)
                                         +------- deposito_falhou -------+--> PRONTO
                                                                               |
-                        RETIRADO <--porta_abriu-- RETIRANDO <--iniciar_retirada
-                                                     |  porta não abriu
+                            RETIRADO <--retirar-- RETIRANDO <--iniciar_retirada
+                                                     |  porta não fechou a tempo
                                                      +--retirada_falhou--> PRONTO (código continua valendo)
 
              DEVOLVIDO <--recolher-- RECOLHENDO <--iniciar_recolha-- EXPIRADO <--expirar-- PRONTO
 
     NA_FILA e RESERVADO --cancelar--> CANCELADO (estorno simulado)
 
-    As operações "-ANDO" que não abrem a porta a tempo voltam ao status anterior
+    A chave da porta só dá um clique quando ela fecha. Clique depois do UNLOCK
+    (DOOR n CLOSED) = a porta abriu e fechou = a operação aconteceu. As
+    operações "-ANDO" sem clique a tempo voltam ao status anterior
     (deposito_falhou, retirada_falhou, recolha_falhou).
 
 aplicar() é a versão que grava no banco: calcula o novo status com
@@ -32,7 +34,7 @@ TRANSICOES = {
     ("DEPOSITANDO", "depositar"): "PRONTO",
     ("DEPOSITANDO", "deposito_falhou"): "RESERVADO",
     ("PRONTO", "iniciar_retirada"): "RETIRANDO",
-    ("RETIRANDO", "porta_abriu"): "RETIRADO",
+    ("RETIRANDO", "retirar"): "RETIRADO",
     ("RETIRANDO", "retirada_falhou"): "PRONTO",
     ("PRONTO", "expirar"): "EXPIRADO",
     ("EXPIRADO", "iniciar_recolha"): "RECOLHENDO",
@@ -46,7 +48,7 @@ STATUS_INICIAL = "NA_FILA"
 
 # Pedidos nesses status "moram" numa porta: é a ÚNICA fonte de ocupação.
 OCUPAM_PORTA = ["RESERVADO", "DEPOSITANDO", "PRONTO", "RETIRANDO", "EXPIRADO", "RECOLHENDO"]
-# A porta foi destravada pelo PC e espera o sensor.
+# A porta foi destravada pelo PC e espera o clique de fechar.
 EM_OPERACAO = ["DEPOSITANDO", "RETIRANDO", "RECOLHENDO"]
 # O cliente pode pedir um código novo.
 PODE_GERAR_CODIGO = ["RESERVADO", "DEPOSITANDO", "PRONTO"]
@@ -58,7 +60,7 @@ DESCRICAO = {
     "DEPOSITANDO": "porta {porta} destravada para depósito",
     "PRONTO": "depositado na porta {porta}, pronto para retirada",
     "RETIRANDO": "código aceito, porta {porta} destravada",
-    "RETIRADO": "cliente abriu a porta {porta} e retirou",
+    "RETIRADO": "cliente retirou e fechou a porta {porta}",
     "EXPIRADO": "prazo de retirada vencido (porta {porta})",
     "RECOLHENDO": "porta {porta} destravada para recolha",
     "DEVOLVIDO": "recolhido da porta {porta} pelo lojista",

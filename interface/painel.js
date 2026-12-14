@@ -48,9 +48,10 @@ async function solicitarCancelamento(pedidoId) {
   return "Pedido cancelado. Estorno simulado.";
 }
 
-/* Bancada: só existe com o backend em modo --fake. Faz o papel do Arduino. */
-async function simularSensor(portaId, aberta) {
-  const linha = "DOOR " + portaId + (aberta ? " OPEN" : " CLOSED");
+/* Bancada: só existe com o backend em modo --fake. Faz o papel do Arduino.
+   A chave da porta só dá um clique quando a porta fecha: é o único sinal de porta. */
+async function simularFechamento(portaId) {
+  const linha = "DOOR " + portaId + " CLOSED";
   await chamarApi("POST", "/api/demo/linha", { linha: linha });
   return "Sensor simulado: " + linha;
 }
@@ -104,13 +105,7 @@ function instrucaoPorta(porta) {
     if (porta.operacao.alerta) {
       return "Retirada sem abertura confirmada. Verifique a porta; ela continua ocupada.";
     }
-    if (porta.aberta) {
-      return "Conclua a colocação ou retirada do produto e feche a porta.";
-    }
     return "Porta liberada para " + porta.operacao.tipo.toLowerCase() + ". Abra e depois feche para concluir.";
-  }
-  if (porta.aberta) {
-    return "Feche a porta. Uma porta aberta fica indisponível para novo depósito.";
   }
   if (porta.estado === "LIVRE") {
     return "Disponível. A próxima compra ou o primeiro da fila fica com esta porta.";
@@ -141,11 +136,11 @@ function desenharPortas(portas) {
     const topo = criarTexto("div", "", "topo-porta");
     topo.append(criarTexto("h3", "Porta " + porta.id), criarTexto("span", ocupacao, cor));
     cartao.append(topo);
-    let situacaoFisica = "Fechada";
-    if (porta.aberta) {
-      situacaoFisica = "Aberta";
+    let situacaoTrava = "Trancada";
+    if (porta.operacao !== null) {
+      situacaoTrava = "Destravada";
     }
-    adicionarCaracteristica(cartao, "Sensor", situacaoFisica);
+    adicionarCaracteristica(cartao, "Trava", situacaoTrava);
     let pedidoId = porta.pedido_id;
     if (porta.operacao !== null) {
       pedidoId = porta.operacao.pedido_id;
@@ -246,9 +241,9 @@ function desenharControles(portas, pedidos) {
       podeTestarPedido = true;
     }
     botoes.append(
-      criarBotao("Abrir " + porta.id, "abrir", porta.id, porta.aberta),
-      criarBotao("Fechar " + porta.id, "fechar", porta.id, !porta.aberta),
-      criarBotao("Código válido " + porta.id, "retirar", porta.id, !podeTestarPedido || porta.aberta),
+      // trancada, o clique não chega ao backend (o firmware ignora)
+      criarBotao("Fechar " + porta.id, "fechar", porta.id, porta.operacao === null),
+      criarBotao("Código válido " + porta.id, "retirar", porta.id, !podeTestarPedido),
       criarBotao("Expirar " + porta.id, "expirar", porta.id, !podeTestarPedido)
     );
     caixa.append(botoes);
@@ -314,10 +309,8 @@ async function executarAcao(acao, id) {
       resultado = await solicitarRecolhimento(id);
     } else if (acao === "cancelar") {
       resultado = await solicitarCancelamento(id);
-    } else if (acao === "abrir") {
-      resultado = await simularSensor(id, true);
     } else if (acao === "fechar") {
-      resultado = await simularSensor(id, false);
+      resultado = await simularFechamento(id);
     } else if (acao === "retirar") {
       resultado = await simularCodigoValido(id);
     } else if (acao === "expirar") {

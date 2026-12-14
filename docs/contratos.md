@@ -11,13 +11,22 @@ sozinha do FastAPI em `http://localhost:8000/docs`.
    `NA_FILA` e o cliente vê a posição. Quando uma porta libera, a fila anda
    sozinha (o mais antigo primeiro) e o cliente recebe um aviso.
 2. **Depósito.** O lojista vai até o armário e clica em **Depositar** no
-   painel. A porta reservada destrava (`DEPOSITANDO`). Quando ela abre e fecha,
-   o pedido vira `PRONTO`, o prazo de retirada começa e o cliente é avisado. Se
-   a porta não abrir a tempo, o pedido volta a `RESERVADO` e é só clicar de novo.
+   painel. A porta reservada destrava (`DEPOSITANDO`). Quando ela fecha (clique
+   da chave), o pedido vira `PRONTO`, o prazo de retirada começa e o cliente é
+   avisado. Se a porta não fechar em 30 s, o firmware tranca, o pedido volta a
+   `RESERVADO` com um alerta no painel e é só clicar de novo.
 3. **Retirada.** O cliente digita o código. Código certo: `RETIRANDO` +
-   `UNLOCK`. O pedido só vira `RETIRADO` quando a porta **abre de verdade**. Se
-   ela não abrir antes de o firmware trancar, o pedido volta a `PRONTO` e **o
-   mesmo código continua valendo**.
+   `UNLOCK`. O pedido só vira `RETIRADO` quando a porta **fecha depois de
+   destravada**. Se ela não fechar em 30 s, o firmware tranca, o pedido volta a
+   `PRONTO`, **o mesmo código continua valendo** e o painel mostra um alerta
+   para o lojista conferir a porta.
+
+   **O sensor só vê a porta fechar.** A chave fim de curso dá um clique quando a
+   porta fecha e o firmware só conta esse clique com a porta destravada. Clique
+   depois do `UNLOCK` = a porta abriu e fechou = a operação aconteceu. Ninguém
+   vê a porta abrir: não existe "porta aberta", alarme de violação nem alerta de
+   porta aberta demais. Sem clique em 30 s não dá para saber se a porta nem
+   abriu ou se ficou aberta, por isso vira alerta.
 4. **Código.** O banco guarda só o HMAC. O cliente vê o código na loja e pode
    gerar um novo quando quiser: o novo substitui o anterior na hora.
 5. **Expiração.** Se o prazo passar, o pedido vira `EXPIRADO`, o cliente é
@@ -33,27 +42,27 @@ sozinha do FastAPI em `http://localhost:8000/docs`.
 |---|---|---|
 | NA_FILA | reservar | RESERVADO |
 | RESERVADO | iniciar_deposito | DEPOSITANDO |
-| DEPOSITANDO | depositar (porta abriu e fechou) | PRONTO |
-| DEPOSITANDO | deposito_falhou (porta não abriu) | RESERVADO |
+| DEPOSITANDO | depositar (`DOOR n CLOSED`) | PRONTO |
+| DEPOSITANDO | deposito_falhou (sem clique em 30 s, ou `HELLO`) | RESERVADO |
 | PRONTO | iniciar_retirada (código certo) | RETIRANDO |
-| RETIRANDO | porta_abriu | RETIRADO |
-| RETIRANDO | retirada_falhou (porta não abriu) | PRONTO |
+| RETIRANDO | retirar (`DOOR n CLOSED`) | RETIRADO |
+| RETIRANDO | retirada_falhou (sem clique em 30 s, ou `HELLO`) | PRONTO |
 | PRONTO | expirar | EXPIRADO |
 | EXPIRADO | iniciar_recolha | RECOLHENDO |
-| RECOLHENDO | recolher (porta abriu e fechou) | DEVOLVIDO |
-| RECOLHENDO | recolha_falhou | EXPIRADO |
+| RECOLHENDO | recolher (`DOOR n CLOSED`) | DEVOLVIDO |
+| RECOLHENDO | recolha_falhou (sem clique em 30 s, ou `HELLO`) | EXPIRADO |
 | NA_FILA, RESERVADO | cancelar | CANCELADO |
 
 - **Ocupação da porta:** uma porta está ocupada quando um pedido em
   `RESERVADO`, `DEPOSITANDO`, `PRONTO`, `RETIRANDO`, `EXPIRADO` ou `RECOLHENDO`
-  aponta para ela (`pedidos.porta_id`). A coleção `portas` guarda só o que vem
-  do sensor. Porta aberta nunca é reservada.
+  aponta para ela (`pedidos.porta_id`). As portas são `1..NUM_PORTAS`; não há
+  coleção `portas` (o sensor não tem estado para guardar).
 - **Nada importante fica em memória.** Os estados `-ANDO` têm o campo `desde`
   no banco. Se o servidor reiniciar no meio de uma operação, a tarefa de
   prazos desfaz sozinha. Se o Arduino reiniciar (`HELLO`), as operações em
   andamento são desfeitas na hora.
 
-## 3. Protocolo serial (sem mudanças para o firmware)
+## 3. Protocolo serial
 
 115200 baud, ASCII, uma mensagem por linha terminada em `\n`.
 
@@ -61,27 +70,32 @@ sozinha do FastAPI em `http://localhost:8000/docs`.
 |---|---|---|
 | Arduino → PC | `HELLO 2` | ligou, com 2 portas (trancou tudo) |
 | Arduino → PC | `CODE 482913` | código digitado + `#` |
-| Arduino → PC | `DOOR 1 OPEN` / `DOOR 1 CLOSED` | sensor da porta |
+| Arduino → PC | `DOOR 1 CLOSED` | clique de fechar da porta 1 depois de um `UNLOCK` (ela abriu e fechou) |
 | Arduino → PC | `PONG` | resposta ao `PING` |
-| PC → Arduino | `UNLOCK 1` | destrava; o firmware tranca de novo se a porta não abrir em 15 s |
+| PC → Arduino | `UNLOCK 1` | destrava; o firmware tranca no clique de fechar, ou em 30 s se não houver clique |
 | PC → Arduino | `LCD linha1\|linha2` | até 16 caracteres por linha, sem acento |
 | PC → Arduino | `BEEP OK` / `BEEP ERR` / `BEEP ALARM` | sinal sonoro |
 | PC → Arduino | `PING` | a cada 2 s; sem `PING` por 6 s o firmware tranca tudo |
 
 O que o firmware garante (`firmware/README.md`):
 
-- trava automática de **15 s** depois do `UNLOCK` se a porta não abrir. O
-  backend espera 18 s (`TEMPO_PARA_ABRIR`) antes de desfazer, para não brigar
-  com um `DOOR OPEN` atrasado;
-- `DOOR n CLOSED` só sai depois de a porta ficar 1 s parada fechada, e é aí
-  que a trava fecha. Porta que bate e volta não gera `CLOSED`;
+- `DOOR n CLOSED` sai no clique de fechar, e a trava fecha na mesma hora. Só
+  conta com a porta destravada e depois do primeiro 1 s (antes disso é o servo
+  tremendo a porta). Clique com a porta trancada é ignorado (esbarrão). Não
+  existe `DOOR n OPEN`;
+- trava automática de **30 s** depois do `UNLOCK` se não houver clique (é o
+  tempo para abrir, mexer e fechar). O backend espera 33 s
+  (`TEMPO_PARA_FECHAR`) antes de desfazer, para não brigar com um
+  `DOOR CLOSED` atrasado;
 - responde `PONG` a cada `PING`, **só enquanto o Arduino das travas responde**.
   Sem `PONG` por 6 s, o backend considera o Arduino fora do ar e recusa
   depósito/recolha com erro 503;
-- depois do `HELLO 2` manda o estado de cada porta (`DOOR 1 CLOSED`...). O
-  `HELLO` também é mandado de novo quando o firmware trancou tudo sem
+- o `HELLO` também é mandado de novo quando o firmware trancou tudo sem
   reiniciar: o `PING` voltou depois de 6 s, ou o Arduino das travas reiniciou
-  ou voltou a responder;
+  ou voltou a responder. Como a porta pode ter ficado aberta, a operação
+  desfeita vira alerta;
+- `BEEP ALARM` continua no protocolo (rota de teste), mas o backend não usa:
+  sem ver a porta abrir não há alarme de violação;
 - não há LED por porta nem comando de LED.
 
 Os textos do LCD ficam em `backend/mensagens.py` (um teste confere os 16
@@ -122,17 +136,18 @@ criado_em, expira_em, retirado_em, pode_gerar_codigo`.
 | `POST /api/pedidos/{id}/recolher` | `EXPIRADO` → `RECOLHENDO` + `UNLOCK` |
 | `POST /api/pedidos/{id}/cancelar` | `NA_FILA`/`RESERVADO` → `CANCELADO`, a fila anda |
 | `POST /api/teclado/destravar` | zera o bloqueio do teclado |
-| `POST /api/arduino/comando` | `{comando}` do protocolo (teste). `UNLOCK` daqui não dispara alarme por 20 s |
+| `POST /api/arduino/comando` | `{comando}` do protocolo (teste) |
 
-Porta no painel: `{id, estado: LIVRE|RESERVADA|OCUPADA, aberta, pedido_id,
+Porta no painel: `{id, estado: LIVRE|RESERVADA|OCUPADA, pedido_id,
 operacao: null | {tipo: "DEPÓSITO"|"RETIRADA"|"RECOLHA", pedido_id, alerta}}`.
+Com `operacao` a trava está destravada, esperando o clique de fechar.
 Evento: `{quando, tipo, nivel: "info"|"alerta", detalhe, porta_id, pedido_id}`.
 
 ### Demo (só com `--fake`, também com a senha do painel)
 
 | Rota | O que faz |
 |---|---|
-| `POST /api/demo/linha` | `{linha}` entra como se viesse do Arduino (`DOOR 1 OPEN`, `CODE 123456`) |
+| `POST /api/demo/linha` | `{linha}` entra como se viesse do Arduino (`DOOR 1 CLOSED`, `CODE 123456`) |
 | `POST /api/demo/portas/{n}/retirar` | finge que o cliente digitou o código certo da porta |
 | `POST /api/demo/portas/{n}/expirar` | vence o prazo do pedido da porta agora |
 | `POST /api/demo/reiniciar` | apaga pedidos, eventos e avisos (mantém as contas) |

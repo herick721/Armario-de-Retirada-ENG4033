@@ -15,7 +15,7 @@ const textosStatus = {
   RESERVADO: ["Porta {porta} reservada", "A loja vai colocar seu pedido na porta {porta}. Avisamos quando estiver pronto."],
   DEPOSITANDO: ["Chegando na porta {porta}", "A loja está colocando seu pedido no armário agora."],
   PRONTO: ["Pronto na porta {porta}", "Retire até {prazo}. No armário, digite o código e aperte #."],
-  RETIRANDO: ["Porta {porta} destravada", "Abra a porta e retire seu pedido."],
+  RETIRANDO: ["Porta {porta} destravada", "Abra, retire seu pedido e feche a porta."],
   RETIRADO: ["Retirado", "Pedido retirado. Obrigado!"],
   EXPIRADO: ["Prazo vencido", "O prazo acabou e o código não vale mais. A loja vai recolher o pedido e falar com você."],
   RECOLHENDO: ["Prazo vencido", "A loja está recolhendo o pedido."],

@@ -2,9 +2,8 @@
 
 Coleções:
   - pedidos:  _id, cliente_email, cliente_nome, produto_id, produto, preco, status,
-              desde, codigo_hmac, porta_id, prazo_deposito, expira_em, porta_abriu, ...
-  - portas:   _id, aberta, aberta_desde, alertou_aberta, manual_ate
-              (só o que vem do sensor; quem ocupa a porta é o pedido que aponta para ela)
+              desde, codigo_hmac, porta_id, prazo_deposito, expira_em, ...
+              (as portas são config.PORTAS; quem ocupa uma porta é o pedido que aponta para ela)
   - clientes: _id (e-mail), nome, senha_hash, criado_em
   - sessoes:  _id (sha256 do token), email, expira_em
   - notificacoes: quando, para, assunto, texto, pedido_id
@@ -32,18 +31,11 @@ def conectar(database=None):
     _db = database
     _db.pedidos.create_index("codigo_hmac")  # a retirada busca pedido pelo HMAC
     _db.pedidos.create_index([("status", ASCENDING), ("criado_em", ASCENDING)])
-    for porta_id in range(1, config.NUM_PORTAS + 1):
-        # upsert: cria a porta só se ainda não existir
-        _db.portas.update_one(
-            {"_id": porta_id},
-            {"$setOnInsert": {"aberta": False, "aberta_desde": None, "alertou_aberta": False, "manual_ate": None}},
-            upsert=True,
-        )
 
 
 def apagar_tudo():
     """Só para o botão 'Reiniciar demonstração' (modo demo)."""
-    for nome in ["pedidos", "portas", "eventos", "teclado", "notificacoes"]:
+    for nome in ["pedidos", "eventos", "teclado", "notificacoes"]:
         _db[nome].delete_many({})
     conectar(_db)
 
@@ -125,10 +117,8 @@ def operacao_na_porta(porta_id: int) -> dict | None:
 
 
 def operacoes_vencidas(limite: datetime) -> list[dict]:
-    """Porta destravada antes de `limite` que nunca abriu."""
-    return list(_db.pedidos.find({
-        "status": {"$in": estados.EM_OPERACAO}, "porta_abriu": {"$ne": True}, "desde": {"$lte": limite},
-    }))
+    """Porta destravada antes de `limite` que ainda não deu o clique de fechar."""
+    return list(_db.pedidos.find({"status": {"$in": estados.EM_OPERACAO}, "desde": {"$lte": limite}}))
 
 
 def listar_vencidos(momento: datetime) -> list[dict]:
@@ -144,7 +134,7 @@ def reservas_atrasadas(momento: datetime) -> list[dict]:
 
 
 def marcar_pedido(pedido_id: str, **campos) -> None:
-    """Muda campos que não são status (ex.: porta_abriu, codigo_hmac)."""
+    """Muda campos que não são status (ex.: alertou_atraso, expira_em)."""
     _db.pedidos.update_one({"_id": pedido_id}, {"$set": campos})
 
 
@@ -154,20 +144,6 @@ def trocar_codigo(pedido_id: str, codigo_hmac: str) -> bool:
         {"$set": {"codigo_hmac": codigo_hmac}},
     )
     return r.modified_count == 1
-
-
-# ---------- portas ----------
-
-def listar_portas() -> list[dict]:
-    return list(_db.portas.find().sort("_id"))
-
-
-def buscar_porta(porta_id: int) -> dict | None:
-    return _db.portas.find_one({"_id": porta_id})
-
-
-def atualizar_porta(porta_id: int, **campos) -> None:
-    _db.portas.update_one({"_id": porta_id}, {"$set": campos})
 
 
 # ---------- clientes e sessões ----------

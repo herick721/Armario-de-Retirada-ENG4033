@@ -36,6 +36,7 @@ SERIAL_BAUD = 115200
 
 # ---------- armário ----------
 NUM_PORTAS = _int("NUM_PORTAS", 2)
+PORTAS = range(1, NUM_PORTAS + 1)
 LOCAL_ARMARIO = os.getenv("LOCAL_ARMARIO", "armário da loja")
 
 # ---------- prazos (minutos) ----------
@@ -43,12 +44,12 @@ PRAZO_RETIRADA_MIN = _int("PRAZO_RETIRADA_MIN", 48 * 60)  # cliente retirar depo
 PRAZO_DEPOSITO_MIN = _int("PRAZO_DEPOSITO_MIN", 4 * 60)   # lojista depositar depois da reserva (vira alerta)
 
 # ---------- tempos curtos (segundos) ----------
-TRAVA_FIRMWARE = 15         # o firmware tranca sozinho se a porta não abrir nesse tempo
-TEMPO_PARA_ABRIR = 18       # o backend espera um pouco mais, para não desfazer uma abertura atrasada
-TEMPO_PORTA_ABERTA = 60     # porta aberta há mais que isso vira alerta
+# A chave da porta só dá um clique quando ela fecha: depois do UNLOCK a pessoa
+# tem TRAVA_FIRMWARE segundos para abrir, mexer e fechar.
+TRAVA_FIRMWARE = 30         # o firmware tranca sozinho se a porta não fechar nesse tempo
+TEMPO_PARA_FECHAR = 33      # o backend espera um pouco mais, para não desfazer um DOOR CLOSED atrasado
 TEMPO_MENSAGEM_LCD = 5      # mensagem temporária (código inválido etc.) antes de voltar ao repouso
 TEMPO_SEM_PONG = 6          # sem PONG por mais que isso = Arduino fora do ar
-TEMPO_UNLOCK_MANUAL = 20    # porta destravada pela rota de teste não dispara alarme nesse tempo
 
 # ---------- teclado ----------
 ERROS_PARA_BLOQUEAR = 3

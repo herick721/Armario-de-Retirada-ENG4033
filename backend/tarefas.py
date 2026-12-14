@@ -1,9 +1,9 @@
 """Tarefas que rodam sozinhas, numa thread separada do servidor web.
 
 A cada 1 s chama Armario.verificar_prazos(), que cuida de tudo que depende
-do relógio: porta destravada que não abriu, prazo de retirada vencido,
-lojista atrasado para depositar, porta aberta demais, LCD voltando ao
-repouso e a fila andando. A consulta é barata, então não precisa de
+do relógio: porta destravada que não fechou a tempo, prazo de retirada
+vencido, lojista atrasado para depositar, LCD voltando ao repouso e a fila
+andando. A consulta é barata, então não precisa de
 intervalos diferentes para cada coisa.
 """
 import threading

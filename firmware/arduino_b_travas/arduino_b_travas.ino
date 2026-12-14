@@ -5,24 +5,26 @@
   cuida das portas. Ele mesmo decide quando trancar, para uma porta nunca ficar
   destravada se o A, o cabo ou o PC falharem.
 
+  A chave e de click: ela so da um click quando a porta fecha. O B nao ve a
+  porta abrir; destravou e depois clicou = a porta abriu e fechou.
+
   Regras de cada porta:
-    - o A manda destravar e a porta nao abre em 15 s -> tranca de novo;
-    - a porta abriu e fechou -> tranca na hora do click de fechar;
-    - a trava so fecha com a porta fechada (o servo nao empurra a lingueta
-      contra o batente);
-    - porta que abre sem ter sido destravada continua "trancada": o A avisa o
-      PC, que dispara o alarme.
+    - o A manda destravar e a porta nao fecha (click) em 30 s -> tranca de novo
+      (sem saber se a porta abriu: os 30 s sao para abrir, mexer e fechar);
+    - click com a porta destravada -> tranca na hora e avisa o A ("fechou");
+    - click no primeiro 1 s depois de destravar e o servo tremendo a porta,
+      nao ela fechando: ignora;
+    - click com a porta trancada e esbarrao ou tremida: ignora.
 
   Ligacoes (detalhes e desenho em firmware/README.md):
     Servo porta 1: sinal D9         Servo porta 2: sinal D10
     Chave porta 1: D2               Chave porta 2: D3
       (em cada chave: terminal C no GND, terminal NO no pino, NC sem ligar)
-      A chave e de click: cada passagem da porta inverte aberta/fechada.
-      Ligue o B sempre com as portas fechadas.
     I2C com o A: A4 com A4, A5 com A5, GND com GND
+    Ligue o B com as portas fechadas: ele sempre liga trancado.
 
   Teste sem o A: Serial Monitor a 9600. Digite U1 ou U2 (destrava), L (tranca
-  o que nao abriu) ou S (mostra o estado) e Enter.
+  tudo) ou S (mostra o estado) e Enter.
 */
 
 #include <Servo.h>
@@ -38,7 +40,8 @@ const byte PINO_CHAVE[NUM_PORTAS] = {2, 3};
 const byte ANGULO_TRANCADA[NUM_PORTAS]   = {90, 90};
 const byte ANGULO_DESTRAVADA[NUM_PORTAS] = {0, 0};
 
-const unsigned long TEMPO_PARA_ABRIR       = 15000;  // contrato: tranca se nao abrir em 15 s
+const unsigned long TEMPO_PARA_FECHAR      = 30000;  // contrato: tranca se nao fechar em 30 s
+const unsigned long TEMPO_MIN_ABERTA       = 1000;   // click antes disso e o servo tremendo a porta
 const unsigned long TEMPO_CONFIRMA_CLICK   = 2;      // chave apertada por 2 ms = um click
 const unsigned long INTERVALO_MIN_CLICK    = 300;    // clicks mais proximos que isso sao repique
 const unsigned long TEMPO_CONFIRMA_FECHADA = 0;      // tranca na hora do click de fechar
@@ -46,10 +49,10 @@ const unsigned long TEMPO_CONFIRMA_FECHADA = 0;      // tranca na hora do click 
 // ---------- protocolo I2C (igual no sketch do A) ----------
 // O A manda 2 bytes: comando e argumento.
 const byte CMD_DESTRAVAR = 'U';  // argumento: numero da porta (1 ou 2)
-const byte CMD_TRANCAR   = 'L';  // tranca as portas destravadas que ainda nao abriram
+const byte CMD_TRANCAR   = 'L';  // tranca tudo que esta destravado
 const byte CMD_CIENTE    = 'R';  // o A ja viu que o B reiniciou
 // O A pede 2 bytes: o estado e o estado invertido (para conferir).
-//   bit 0 e 1: porta 1 e 2 aberta
+//   bit 0 e 1: porta 1 e 2 fechou (click) depois da ultima destrava
 //   bit 2 e 3: trava 1 e 2 destravada
 //   bit 7: o B acabou de ligar (fica ligado ate o A mandar CMD_CIENTE)
 const byte BIT_REINICIOU = 7;
@@ -57,14 +60,14 @@ const byte BIT_REINICIOU = 7;
 // ---------- estado de cada porta ----------
 enum Trava {
   TRANCADA,          // servo na posicao trancada
-  ESPERANDO_ABRIR,   // destravada, esperando a porta abrir (no maximo 15 s)
-  ABERTA_DESTRAVADA  // porta aberta com a trava recolhida: tranca quando fechar
+  ESPERANDO_FECHAR,  // destravada, esperando o click de fechar (no maximo 30 s)
+  FECHOU             // o click chegou: tranca depois de TEMPO_CONFIRMA_FECHADA
 };
 
 struct Porta {
   Servo servo;
   Trava trava;
-  bool aberta;               // estado confirmado da chave
+  bool fechou;               // clicou depois da ultima destrava (o A le e avisa o PC)
   bool leituraAnterior;      // ultima leitura crua (para o debounce)
   unsigned long mudouEm;     // quando a leitura crua mudou
   unsigned long destravouEm;
@@ -88,10 +91,9 @@ volatile byte resposta[2] = {0, 0xFF};
 
 // ================= portas =================
 
-bool chaveSolta(byte i) {
-  // INPUT_PULLUP: chave apertada (porta fechada) liga o pino ao GND = LOW.
-  // Fio solto ou chave quebrada tambem le HIGH = "aberta", o que gera alerta.
-  return digitalRead(PINO_CHAVE[i]) == HIGH;
+bool chaveApertada(byte i) {
+  // INPUT_PULLUP: chave apertada liga o pino ao GND = LOW.
+  return digitalRead(PINO_CHAVE[i]) == LOW;
 }
 
 void trancar(byte i) {
@@ -104,7 +106,8 @@ void trancar(byte i) {
 
 void destravar(byte i) {
   Porta &p = portas[i];
-  p.trava = p.aberta ? ABERTA_DESTRAVADA : ESPERANDO_ABRIR;
+  p.trava = ESPERANDO_FECHAR;
+  p.fechou = false;
   p.destravouEm = millis();
   p.servo.write(ANGULO_DESTRAVADA[i]);
   Serial.print("Porta ");
@@ -112,20 +115,17 @@ void destravar(byte i) {
   Serial.println(": destravada");
 }
 
-// Tranca o que esta esperando abrir. Porta aberta tranca sozinha quando fechar.
 void trancarTudo() {
   for (byte i = 0; i < NUM_PORTAS; i++) {
-    if (portas[i].trava == ESPERANDO_ABRIR) trancar(i);
+    if (portas[i].trava != TRANCADA) trancar(i);
   }
 }
 
-// Chave de click: so da click quando a porta fecha. Com a porta destravada,
-// um click = porta fechou = tranca. Trancada, o click e ignorado.
 void atualizarPorta(byte i) {
   Porta &p = portas[i];
   unsigned long agora = millis();
 
-  bool apertada = !chaveSolta(i);
+  bool apertada = chaveApertada(i);
   if (apertada != p.leituraAnterior) {
     p.leituraAnterior = apertada;
     p.mudouEm = agora;
@@ -137,29 +137,25 @@ void atualizarPorta(byte i) {
       agora - p.ultimoClick >= INTERVALO_MIN_CLICK) {
     p.contou = true;
     p.ultimoClick = agora;
-    // Trancada a porta nao abre: click aqui e esbarrao ou tremida, ignora.
-    if (p.trava == TRANCADA) {
-      p.aberta = false;
-      return;
+    // So conta destravada e depois do primeiro 1 s (antes e o servo tremendo a porta).
+    if (p.trava == ESPERANDO_FECHAR && agora - p.destravouEm >= TEMPO_MIN_ABERTA) {
+      Serial.print("Porta ");
+      Serial.print(i + 1);
+      Serial.println(": fechou");
+      p.fechou = true;
+      p.trava = FECHOU;
+      p.fechouEm = agora;
     }
-    // Destravada: o click e a porta fechando. Tranca (logo abaixo).
-    Serial.print("Porta ");
-    Serial.print(i + 1);
-    Serial.println(": fechou");
-    p.aberta = false;
-    p.trava = ABERTA_DESTRAVADA;
-    p.fechouEm = agora;
   }
 
-  // fechou: tranca (espera TEMPO_CONFIRMA_FECHADA, hoje zero)
-  if (!p.aberta && p.trava == ABERTA_DESTRAVADA && agora - p.fechouEm >= TEMPO_CONFIRMA_FECHADA) {
+  if (p.trava == FECHOU && agora - p.fechouEm >= TEMPO_CONFIRMA_FECHADA) {
     trancar(i);
   }
 
-  if (p.trava == ESPERANDO_ABRIR && agora - p.destravouEm >= TEMPO_PARA_ABRIR) {
+  if (p.trava == ESPERANDO_FECHAR && agora - p.destravouEm >= TEMPO_PARA_FECHAR) {
     Serial.print("Porta ");
     Serial.print(i + 1);
-    Serial.println(": nao abriu em 15 s");
+    Serial.println(": nao fechou em 30 s");
     trancar(i);
   }
 }
@@ -209,7 +205,7 @@ void executarFila() {
 void montarResposta() {
   byte estado = 0;
   for (byte i = 0; i < NUM_PORTAS; i++) {
-    if (portas[i].aberta) estado |= 1 << i;
+    if (portas[i].fechou) estado |= 1 << i;
     if (portas[i].trava != TRANCADA) estado |= 1 << (i + 2);
   }
   if (acabouDeLigar) estado |= 1 << BIT_REINICIOU;
@@ -222,12 +218,13 @@ void montarResposta() {
 // ================= teste pelo Serial Monitor =================
 
 void mostrarEstado() {
-  const char *nomes[] = {"trancada", "destravada (esperando abrir)", "aberta e destravada"};
+  const char *nomes[] = {"trancada", "destravada (esperando fechar)", "fechou (trancando)"};
   for (byte i = 0; i < NUM_PORTAS; i++) {
     Serial.print("Porta ");
     Serial.print(i + 1);
-    Serial.print(portas[i].aberta ? ": aberta, " : ": fechada, ");
-    Serial.println(nomes[portas[i].trava]);
+    Serial.print(": ");
+    Serial.print(nomes[portas[i].trava]);
+    Serial.println(chaveApertada(i) ? ", chave apertada" : ", chave solta");
   }
 }
 
@@ -256,14 +253,14 @@ void setup() {
 
   for (byte i = 0; i < NUM_PORTAS; i++) {
     Porta &p = portas[i];
-    p.aberta = false;                    // liga achando que a porta esta fechada
-    p.leituraAnterior = !chaveSolta(i);  // guarda se a chave esta apertada
+    p.fechou = false;
+    p.leituraAnterior = chaveApertada(i);
     p.contou = true;                     // chave ja apertada ao ligar nao conta como click
     p.mudouEm = millis();
     p.ultimoClick = 0;
     p.fechouEm = 0;
     p.destravouEm = 0;
-    p.trava = TRANCADA;
+    p.trava = TRANCADA;                  // liga sempre trancado
   }
 
   // I2C antes dos servos: o A ja enxerga o B enquanto os servos se posicionam.
@@ -274,9 +271,8 @@ void setup() {
 
   for (byte i = 0; i < NUM_PORTAS; i++) {
     // write antes do attach: o servo ja comeca na posicao certa, sem passar
-    // pelos 90 graus padrao (que destravariam a porta por um instante)
-    bool recolhida = portas[i].trava != TRANCADA;
-    portas[i].servo.write(recolhida ? ANGULO_DESTRAVADA[i] : ANGULO_TRANCADA[i]);
+    // pelos 90 graus padrao
+    portas[i].servo.write(ANGULO_TRANCADA[i]);
     portas[i].servo.attach(PINO_SERVO[i]);
     delay(300);  // um servo de cada vez: dois arrancando juntos podem derrubar a fonte
   }

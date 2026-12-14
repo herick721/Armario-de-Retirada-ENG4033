@@ -1,6 +1,6 @@
 """Fixture comum: app com mongomock, Arduino simulado e relógio controlável.
 
-Cada teste faz o papel do Arduino chamando c.ponte.tratar_linha("DOOR 1 OPEN")
+Cada teste faz o papel do Arduino chamando c.ponte.tratar_linha("DOOR 1 CLOSED")
 e confere os comandos que o PC mandou de volta em c.enviados.
 """
 import mongomock
@@ -61,8 +61,7 @@ def tipos_eventos(c) -> list[str]:
 
 
 def depositar(c, pedido_id, porta_id):
-    """Lojista na frente do armário: clica, a porta abre e fecha."""
+    """Lojista na frente do armário: clica, abre e fecha a porta (só o clique de fechar chega)."""
     r = c.post(f"/api/pedidos/{pedido_id}/depositar", auth=SENHA)
     assert r.status_code == 200, r.text
-    c.ponte.tratar_linha(f"DOOR {porta_id} OPEN")
     c.ponte.tratar_linha(f"DOOR {porta_id} CLOSED")

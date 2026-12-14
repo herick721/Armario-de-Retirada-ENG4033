@@ -69,16 +69,23 @@ def esperar_status(pid, st, timeout=5):
     raise AssertionError(f"pedido {pid} está {status(pid)}, esperava {st}")
 def eventos(): return [e["tipo"] for e in banco.eventos.find().sort("quando", 1)]
 
+def clicar(porta, depois_de=0.0):
+    """Abre e fecha a porta: só o FECHA (aperta a chave) é o clique."""
+    time.sleep(depois_de)
+    cmd(f"PORTA {porta} ABRE"); time.sleep(0.15); cmd(f"PORTA {porta} FECHA")
+
+TRANCADA, DESTRAVADA = 90, 0  # ANGULO_TRANCADA/ANGULO_DESTRAVADA do sketch B
+
 with TestClient(app) as c:
     ponte = app.state.ponte
-    t = etapa("1. backend abre a serial: A liga, HELLO, estado das portas, LCD de repouso, PONG")
+    t = etapa("1. backend abre a serial: A liga, HELLO, LCD de repouso, PONG (sem DOOR: não há estado de porta)")
     esperar(r"\[A->PC\] HELLO 2", 6)
-    esperar(r"\[A->PC\] DOOR 1 CLOSED"); esperar(r"\[A->PC\] DOOR 2 CLOSED")
     esperar(r"\[LCD\] Digite o codigo\s*\|e aperte #")
     fim = time.time() + 6
     while not ponte.disponivel() and time.time() < fim: time.sleep(0.1)
     assert ponte.disponivel(), "sem PONG"
     assert "ARDUINO_LIGOU" in eventos()
+    assert not [l for _, l in LOG if "DOOR" in l]
     print("  ok: Arduino disponível (PONG chegando)")
 
     cliente = TestClient(app)
@@ -87,18 +94,19 @@ with TestClient(app) as c:
     codigo1 = p1["codigo"]; pid1 = p1["id"]
     assert p1["porta_id"] == 1 and p1["status"] == "RESERVADO"
 
-    t = etapa("2. depósito na porta 1: UNLOCK, servo abre, porta abre e fecha, servo tranca, PRONTO")
+    t = etapa("2. depósito na porta 1: UNLOCK, servo destrava, abrir não manda nada, clique de fechar tranca e vira PRONTO")
     r = c.post(f"/api/pedidos/{pid1}/depositar", auth=AUTH); assert r.status_code == 200, r.text
-    esperar(r"\[SERVO 1\] 90", 2, t)
+    esperar(rf"\[SERVO 1\] {DESTRAVADA}", 2, t)
     esperar(r"\[LCD\] Porta 1 aberta\s*\|Deposite e feche", 2, t)
-    cmd("PORTA 1 ABRE"); esperar(r"\[A->PC\] DOOR 1 OPEN", 2, t)
-    esperar_status(pid1, "DEPOSITANDO")
+    time.sleep(1.1)
+    cmd("PORTA 1 ABRE"); nao_aparece(r"DOOR", 0.5, t)
+    assert status(pid1) == "DEPOSITANDO"
     t2 = time.time(); cmd("PORTA 1 FECHA")
-    l = esperar(r"\[A->PC\] DOOR 1 CLOSED", 3, t2)
-    esperar(r"\[SERVO 1\] 0", 2, t2)
+    esperar(r"\[A->PC\] DOOR 1 CLOSED", 2, t2)
+    esperar(rf"\[SERVO 1\] {TRANCADA}", 1, t2)
     esperar_status(pid1, "PRONTO")
     atraso = [tt for tt, ll in LOG if tt >= t2 and "DOOR 1 CLOSED" in ll][0] - t2
-    print(f"  ok: PRONTO; DOOR CLOSED {atraso:.2f}s depois de fechar (debounce de 1 s)")
+    print(f"  ok: PRONTO; DOOR CLOSED {atraso:.2f}s depois do clique")
     esperar(r"\[LCD\] Digite o codigo", 2, t2)
 
     t = etapa("3. teclado: * apaga, # com menos de 6 avisa, código errado")
@@ -113,37 +121,38 @@ with TestClient(app) as c:
     assert status(pid1) == "PRONTO"
     print("  ok")
 
-    t = etapa("4. retirada com o código certo: UNLOCK 1, abre, RETIRADO, fecha, tranca")
+    t = etapa("4. retirada com o código certo: UNLOCK 1, RETIRANDO até o clique de fechar, RETIRADO, tranca")
     cmd("TECLAS " + codigo1 + "#")
     esperar(r"\[A->PC\] CODE \d{6}", 2, t)
-    esperar(r"\[SERVO 1\] 90", 3, t)
+    esperar(rf"\[SERVO 1\] {DESTRAVADA}", 3, t)
     esperar(r"\[LCD\] Porta 1 aberta\s*\|Retire e feche", 3, t)
     esperar(r"\[SOM\] 2000", 2, t)
-    cmd("PORTA 1 ABRE"); esperar(r"DOOR 1 OPEN", 2, t)
+    esperar_status(pid1, "RETIRANDO")
+    t2 = time.time(); clicar(1, depois_de=1.1)
+    esperar(r"\[A->PC\] DOOR 1 CLOSED", 2, t2)
     esperar_status(pid1, "RETIRADO")
-    t2 = time.time(); cmd("PORTA 1 FECHA"); esperar(r"\[SERVO 1\] 0", 3, t2)
+    esperar(rf"\[SERVO 1\] {TRANCADA}", 1, t2)
     esperar(r"\[LCD\] Digite o codigo", 3, t2)
     print("  ok: RETIRADO")
 
-    t = etapa("5. porta destravada que não abre: B tranca sozinho em 15 s, backend volta para RESERVADO")
+    t = etapa("5. porta destravada sem clique de fechar: B tranca sozinho em 30 s, backend volta para RESERVADO com alerta")
     p2 = cliente.post("/api/pedidos", json={"produto_id": "caneca"}).json(); pid2 = p2["id"]
     porta2 = p2["porta_id"]
     t = time.time()
     assert c.post(f"/api/pedidos/{pid2}/depositar", auth=AUTH).status_code == 200
-    esperar(rf"\[SERVO {porta2}\] 90", 2, t)
-    l = esperar(rf"\[SERVO {porta2}\] 0", 17, t)
-    dt = [tt for tt, ll in LOG if tt >= t and f"[SERVO {porta2}] 0" in ll][0] - t
+    esperar(rf"\[SERVO {porta2}\] {DESTRAVADA}", 2, t)
+    esperar(rf"\[SERVO {porta2}\] {TRANCADA}", 32, t)
+    dt = [tt for tt, ll in LOG if tt >= t and f"[SERVO {porta2}] {TRANCADA}" in ll][0] - t
     print(f"  servo trancou {dt:.1f}s depois do UNLOCK")
-    assert 14.5 < dt < 16, dt
+    assert 29.5 < dt < 31, dt
     esperar_status(pid2, "RESERVADO", 6)
-    print("  ok: RESERVADO de novo")
+    assert "ALERTA_DEPOSITO_SEM_FECHAR" in eventos()
+    print("  ok: RESERVADO de novo, painel pede para conferir a porta")
 
-    t = etapa("6. porta aberta sem UNLOCK: violação, BEEP ALARM, servo continua trancado")
-    cmd(f"PORTA {porta2} ABRE"); esperar(rf"DOOR {porta2} OPEN", 2, t)
-    esperar(r"\[SOM\] 2500", 2, t)
-    assert "ALERTA_VIOLACAO" in eventos()
-    nao_aparece(rf"\[SERVO {porta2}\] 90", 0.5, t)
-    cmd(f"PORTA {porta2} FECHA"); esperar(rf"DOOR {porta2} CLOSED", 3, t)
+    t = etapa("6. clique com a porta trancada (esbarrão): o B ignora, nada chega ao PC")
+    clicar(porta2)
+    nao_aparece(rf"DOOR|\[SERVO {porta2}\]", 1.0, t)
+    assert status(pid2) == "RESERVADO"
     print("  ok")
 
     t = etapa("7. B fora do ar: LCD de erro, sem PONG (painel recusa depósito), volta com HELLO")
@@ -164,20 +173,20 @@ with TestClient(app) as c:
 
     t = etapa("8. B reinicia no meio de um depósito: trava fecha, A manda HELLO, backend desfaz na hora")
     assert c.post(f"/api/pedidos/{pid2}/depositar", auth=AUTH).status_code == 200
-    esperar(rf"\[SERVO {porta2}\] 90", 2, t)
+    esperar(rf"\[SERVO {porta2}\] {DESTRAVADA}", 2, t)
     esperar_status(pid2, "DEPOSITANDO")
     t = time.time(); cmd("B REINICIA")
-    esperar(rf"\[SERVO {porta2}\] 0", 2, t)
+    esperar(rf"\[SERVO {porta2}\] {TRANCADA}", 2, t)
     esperar(r"\[A->PC\] HELLO 2", 3, t)
     esperar_status(pid2, "RESERVADO", 2)
     print("  ok")
 
     t = etapa("9. PC para de mandar PING (6 s): trava fecha, 'Sistema offline'; volta com HELLO")
     assert c.post(f"/api/pedidos/{pid2}/depositar", auth=AUTH).status_code == 200
-    esperar(rf"\[SERVO {porta2}\] 90", 2, t)
+    esperar(rf"\[SERVO {porta2}\] {DESTRAVADA}", 2, t)
     t = time.time(); cmd("PC MUDO 9000")
     esperar(r"\[LCD\] Sistema offline", 8, t)
-    esperar(rf"\[SERVO {porta2}\] 0", 1, t)
+    esperar(rf"\[SERVO {porta2}\] {TRANCADA}", 1, t)
     dt = [tt for tt, ll in LOG if tt >= t and "Sistema offline" in ll][0] - t
     print(f"  offline depois de {dt:.1f}s sem PING")
     esperar(r"\[A->PC\] HELLO 2", 6, t + 8)
@@ -185,16 +194,17 @@ with TestClient(app) as c:
     esperar_status(pid2, "RESERVADO", 2)
     print("  ok")
 
-    t = etapa("10. porta que bate e volta: só conta como fechada (e tranca) depois de 1 s parada")
+    t = etapa("10. clique no primeiro 1 s depois de destravar (servo tremendo) não conta; o de depois conta")
     assert c.post(f"/api/pedidos/{pid2}/depositar", auth=AUTH).status_code == 200
-    esperar(rf"\[SERVO {porta2}\] 90", 2, t)
-    cmd(f"PORTA {porta2} ABRE"); esperar(rf"DOOR {porta2} OPEN", 2, t)
-    t = time.time(); cmd(f"PORTA {porta2} FECHA"); cmd(f"PORTA {porta2} ABRE")  # bateu e voltou
-    nao_aparece(rf"DOOR {porta2} CLOSED|\[SERVO {porta2}\] 0", 1.5, t)
-    cmd(f"PORTA {porta2} FECHA"); esperar(rf"DOOR {porta2} CLOSED", 3, t)
-    esperar(rf"\[SERVO {porta2}\] 0", 1, t)
+    esperar(rf"\[SERVO {porta2}\] {DESTRAVADA}", 2, t)
+    clicar(porta2)
+    nao_aparece(rf"DOOR {porta2} CLOSED|\[SERVO {porta2}\] {TRANCADA}", 0.8, t)
+    assert status(pid2) == "DEPOSITANDO"
+    t = time.time(); clicar(porta2, depois_de=0.3)
+    esperar(rf"\[A->PC\] DOOR {porta2} CLOSED", 2, t)
+    esperar(rf"\[SERVO {porta2}\] {TRANCADA}", 1, t)
     esperar_status(pid2, "PRONTO")
-    print("  ok: porta que bate e volta não gera CLOSED nem tranca; depois PRONTO")
+    print("  ok: o clique cedo foi ignorado; o seguinte fechou e virou PRONTO")
 
     invalidas = [e["detalhe"] for e in banco.eventos.find({"tipo": {"$in": ["MENSAGEM_INVALIDA", "ERRO_INTERNO"]}})]
     assert not invalidas, invalidas

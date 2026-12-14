@@ -1,6 +1,9 @@
 """Fluxo completo com o Arduino simulado: compra, fila, depósito, retirada,
-expiração, recolha, bloqueio do teclado e falhas (porta que não abre,
+expiração, recolha, bloqueio do teclado e falhas (porta que não fecha,
 servidor que reinicia, Arduino que reinicia).
+
+A chave da porta só avisa quando a porta fecha: o único evento de porta é
+DOOR n CLOSED, que o firmware só manda depois de um UNLOCK.
 """
 from fastapi.testclient import TestClient
 
@@ -35,11 +38,6 @@ def test_sem_porta_livre_entra_na_fila_com_posicao(c):
     assert duda.get("/api/meus-pedidos").json()[0]["posicao_fila"] == 2
 
 
-def test_porta_aberta_nao_e_reservada(c):
-    c.ponte.tratar_linha("DOOR 1 OPEN")  # violação, mas o que importa é a reserva
-    assert comprar(cliente_logado(c))["porta_id"] == 2
-
-
 def test_fila_anda_quando_a_porta_libera_e_cliente_e_avisado(c):
     ana = cliente_logado(c, "Ana")
     p1 = comprar(ana)
@@ -48,8 +46,7 @@ def test_fila_anda_quando_a_porta_libera_e_cliente_e_avisado(c):
     p3 = comprar(caio)
     depositar(c, p1["id"], 1)
     c.ponte.tratar_linha(f"CODE {p1['codigo']}")
-    c.ponte.tratar_linha("DOOR 1 OPEN")
-    assert status(c, p3["id"]) == "NA_FILA"  # porta aberta ainda não serve
+    assert status(c, p3["id"]) == "NA_FILA"  # retirada em andamento: a porta ainda não serve
     c.ponte.tratar_linha("DOOR 1 CLOSED")
     pedido = caio.get(f"/api/pedidos/{p3['id']}").json()
     assert pedido["status"] == "RESERVADO" and pedido["porta_id"] == 1
@@ -68,13 +65,13 @@ def test_cancelar_reserva_libera_a_porta_para_a_fila(c):
 
 # ---------- depósito ----------
 
-def test_deposito_destrava_e_so_confirma_pelo_sensor(c):
+def test_deposito_destrava_e_so_confirma_no_clique_de_fechar(c):
     ana = cliente_logado(c)
     p = comprar(ana)
     r = c.post(f"/api/pedidos/{p['id']}/depositar", auth=SENHA)
     assert r.json()["status"] == "DEPOSITANDO"
     assert c.enviados[:2] == ["UNLOCK 1", "LCD Porta 1 aberta|Deposite e feche"]
-    c.ponte.tratar_linha("DOOR 1 OPEN")
+    passar(c, config.TEMPO_PARA_FECHAR - 1)
     assert status(c, p["id"]) == "DEPOSITANDO"
     c.ponte.tratar_linha("DOOR 1 CLOSED")
     pedido = ana.get(f"/api/pedidos/{p['id']}").json()
@@ -83,14 +80,15 @@ def test_deposito_destrava_e_so_confirma_pelo_sensor(c):
     assert c.enviados[-1] == "LCD Digite o codigo|e aperte #"
 
 
-def test_deposito_sem_abrir_a_porta_volta_a_reservado(c):
+def test_deposito_sem_fechar_a_porta_volta_a_reservado_com_alerta(c):
     p = comprar(cliente_logado(c))
     c.post(f"/api/pedidos/{p['id']}/depositar", auth=SENHA)
-    passar(c, config.TEMPO_PARA_ABRIR - 1)
+    passar(c, config.TEMPO_PARA_FECHAR - 1)
     assert status(c, p["id"]) == "DEPOSITANDO"
     passar(c, 2)
     assert status(c, p["id"]) == "RESERVADO"
-    assert "DEPOSITO_NAO_ABERTA" in tipos_eventos(c)
+    # sem o clique não dá para saber se a porta nem abriu ou se ficou aberta
+    assert "ALERTA_DEPOSITO_SEM_FECHAR" in tipos_eventos(c)
     depositar(c, p["id"], 1)  # é só clicar de novo
     assert status(c, p["id"]) == "PRONTO"
 
@@ -115,24 +113,25 @@ def test_lojista_atrasado_gera_alerta_uma_vez(c):
 
 # ---------- retirada ----------
 
-def test_retirada_so_conta_quando_a_porta_abre(c):
+def test_retirada_so_conta_quando_a_porta_fecha(c):
     p = comprar(cliente_logado(c))
     depositar(c, p["id"], 1)
     c.enviados.clear()
     c.ponte.tratar_linha(f"CODE {p['codigo']}")
     assert c.enviados == ["UNLOCK 1", "LCD Porta 1 aberta|Retire e feche", "BEEP OK"]
     assert status(c, p["id"]) == "RETIRANDO"
-    c.ponte.tratar_linha("DOOR 1 OPEN")
-    assert status(c, p["id"]) == "RETIRADO"
     c.ponte.tratar_linha("DOOR 1 CLOSED")
+    pedido = c.banco.pedidos.find_one({"_id": p["id"]})
+    assert pedido["status"] == "RETIRADO" and pedido["retirado_em"] and pedido["codigo_hmac"] is None
     assert c.get("/api/painel", auth=SENHA).json()["portas"][0]["estado"] == "LIVRE"
+    assert c.enviados[-1] == "LCD Digite o codigo|e aperte #"
 
 
-def test_porta_que_nao_abre_mantem_o_codigo_valendo(c):
+def test_porta_que_nao_fecha_mantem_o_codigo_valendo(c):
     p = comprar(cliente_logado(c))
     depositar(c, p["id"], 1)
     c.ponte.tratar_linha(f"CODE {p['codigo']}")
-    passar(c, config.TEMPO_PARA_ABRIR + 1)  # cliente se distraiu, o firmware trancou
+    passar(c, config.TEMPO_PARA_FECHAR + 1)  # cliente se distraiu, o firmware trancou
     assert status(c, p["id"]) == "PRONTO"
     c.enviados.clear()
     c.ponte.tratar_linha(f"CODE {p['codigo']}")  # o MESMO código
@@ -153,7 +152,6 @@ def test_codigo_usado_nao_abre_de_novo(c):
     p = comprar(cliente_logado(c))
     depositar(c, p["id"], 1)
     c.ponte.tratar_linha(f"CODE {p['codigo']}")
-    c.ponte.tratar_linha("DOOR 1 OPEN")
     c.ponte.tratar_linha("DOOR 1 CLOSED")
     c.enviados.clear()
     c.ponte.tratar_linha(f"CODE {p['codigo']}")
@@ -246,7 +244,6 @@ def test_expiracao_aviso_codigo_vencido_e_recolha(c):
     assert "ALERTA_CODIGO_REUSADO" not in tipos_eventos(c)
 
     assert c.post(f"/api/pedidos/{p['id']}/recolher", auth=SENHA).json()["status"] == "RECOLHENDO"
-    c.ponte.tratar_linha("DOOR 1 OPEN")
     c.ponte.tratar_linha("DOOR 1 CLOSED")
     assert status(c, p["id"]) == "DEVOLVIDO"
     assert comprar(cliente_logado(c, "Bia"))["porta_id"] == 1  # porta livre de novo
@@ -257,34 +254,28 @@ def test_demo_expirar_e_codigo_valido_pela_bancada(c):
     depositar(c, p["id"], 1)
     r = c.post("/api/demo/portas/1/retirar", auth=SENHA)
     assert r.json()["status"] == "RETIRANDO"
-    passar(c, config.TEMPO_PARA_ABRIR + 1)
+    passar(c, config.TEMPO_PARA_FECHAR + 1)
     assert c.post("/api/demo/portas/1/expirar", auth=SENHA).json()["status"] == "EXPIRADO"
 
 
 # ---------- portas ----------
 
-def test_porta_aberta_sem_unlock_e_violacao(c):
-    c.ponte.tratar_linha("DOOR 2 OPEN")
-    assert "BEEP ALARM" in c.enviados
-    assert "ALERTA_VIOLACAO" in tipos_eventos(c)
+def test_door_open_nao_faz_parte_do_protocolo(c):
+    c.ponte.tratar_linha("DOOR 1 OPEN")  # a chave não vê a porta abrir
+    assert tipos_eventos(c) == ["MENSAGEM_INVALIDA"]
 
 
-def test_unlock_manual_do_painel_nao_dispara_alarme(c):
-    c.post("/api/arduino/comando", json={"comando": "UNLOCK 2"}, auth=SENHA)
-    c.ponte.tratar_linha("DOOR 2 OPEN")
-    assert "BEEP ALARM" not in c.enviados
-
-
-def test_porta_aberta_demais_gera_alerta_uma_vez(c):
+def test_porta_fechou_sem_operacao_nao_muda_pedido(c):
+    """Só acontece depois de um UNLOCK de teste pelo painel: a reserva continua igual."""
+    p = comprar(cliente_logado(c))
     c.post("/api/arduino/comando", json={"comando": "UNLOCK 1"}, auth=SENHA)
-    c.ponte.tratar_linha("DOOR 1 OPEN")
-    passar(c, config.TEMPO_PORTA_ABERTA + 1)
-    passar(c, 5)
-    assert tipos_eventos(c).count("ALERTA_PORTA_ABERTA_DEMAIS") == 1
+    c.ponte.tratar_linha("DOOR 1 CLOSED")
+    assert status(c, p["id"]) == "RESERVADO"
+    assert "PORTA_FECHADA" in tipos_eventos(c)
 
 
 def test_porta_inexistente_e_ignorada(c):
-    c.ponte.tratar_linha("DOOR 7 OPEN")
+    c.ponte.tratar_linha("DOOR 7 CLOSED")
     assert tipos_eventos(c)[0] == "MENSAGEM_INVALIDA"
 
 
@@ -296,7 +287,7 @@ def test_servidor_reinicia_no_meio_do_deposito_e_nada_trava(c):
     # "desliga" o servidor: um app novo em cima do mesmo banco, sem nada em memória
     novo = criar_app(fake=True, database=c.banco, iniciar_serial=False)
     with TestClient(novo):
-        db.avancar_relogio(config.TEMPO_PARA_ABRIR + 1)
+        db.avancar_relogio(config.TEMPO_PARA_FECHAR + 1)
         novo.state.armario.verificar_prazos()
         assert status(c, p["id"]) == "RESERVADO"
 
@@ -307,4 +298,5 @@ def test_arduino_reinicia_e_operacao_em_andamento_e_desfeita(c):
     c.ponte.tratar_linha(f"CODE {p['codigo']}")
     c.ponte.tratar_linha("HELLO 2")
     assert status(c, p["id"]) == "PRONTO"  # o código continua valendo
+    assert "ALERTA_RETIRADA_SEM_FECHAR" in tipos_eventos(c)  # a porta pode ter ficado aberta
     assert c.enviados[-1] == "LCD Digite o codigo|e aperte #"

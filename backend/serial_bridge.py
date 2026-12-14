@@ -2,15 +2,18 @@
 
 115200 baud, texto ASCII, uma mensagem por linha terminada em \\n.
 
-  Arduino -> PC: HELLO 2 | CODE 482913 | DOOR 1 OPEN | DOOR 1 CLOSED | PONG
+  Arduino -> PC: HELLO 2 | CODE 482913 | DOOR 1 CLOSED | PONG
   PC -> Arduino: UNLOCK 1 | LCD linha1|linha2 | BEEP OK/ERR/ALARM | PING
 
 Roda em threads separadas do servidor web:
   - leitor: lê cada linha que chega e chama o handler certo;
   - heartbeat: manda PING a cada 2 s (sem PING por 6 s o Arduino tranca tudo).
 
+DOOR n CLOSED é o clique da chave quando a porta n fecha depois de um UNLOCK
+(a chave não vê a porta abrir).
+
 Modo fake (sem Arduino): o terminal faz o papel do hardware. Digite, por
-exemplo, DOOR 1 OPEN e aperte Enter; o que o PC enviaria aparece impresso.
+exemplo, DOOR 1 CLOSED e aperte Enter; o que o PC enviaria aparece impresso.
 """
 import re
 import sys
@@ -111,8 +114,8 @@ class SerialBridge:
 
         if tipo == "HELLO":
             self.armario.arduino_ligou(linha)
-        elif tipo == "DOOR" and len(partes) == 3 and partes[1].isdigit() and partes[2] in ("OPEN", "CLOSED"):
-            self.armario.porta_mudou(int(partes[1]), partes[2] == "OPEN")
+        elif tipo == "DOOR" and len(partes) == 3 and partes[1].isdigit() and partes[2] == "CLOSED":
+            self.armario.porta_fechou(int(partes[1]))
         elif tipo == "CODE" and len(partes) == 2 and partes[1].isdigit() and len(partes[1]) == 6:
             self.armario.codigo_digitado(partes[1])
         else:
@@ -154,7 +157,7 @@ class SerialBridge:
             self._loop_leitura_serial()
 
     def _loop_leitura_terminal(self):
-        print("[fake] Arduino simulado. Digite mensagens como: HELLO 2, DOOR 1 OPEN, CODE 123456", flush=True)
+        print("[fake] Arduino simulado. Digite mensagens como: HELLO 2, DOOR 1 CLOSED, CODE 123456", flush=True)
         for linha in sys.stdin:
             if not self._rodando:
                 break
