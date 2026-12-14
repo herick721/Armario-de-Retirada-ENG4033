@@ -233,9 +233,23 @@
       font-weight: 700;
       text-decoration: underline;
     }
-    #meus-pedidos {
-      margin-top: 24px;
-    }
+    .navegacao { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .navegacao button { width: auto; padding: 8px 12px; }
+    .navegacao button[aria-current="page"] { background: #513288; color: white; }
+    .pagina-cliente { max-width: 760px; margin: 28px auto 40px; }
+    .pagina-cliente .lista-pedidos li { padding: 16px; margin-bottom: 12px; border: 1px solid #dedbd4; border-radius: 12px; }
+    .pagina-cliente .lista-pedidos { margin-top: 8px; }
+    .status-pedido { color: #50328f; font-size: 14px; font-weight: 700; margin: 8px 0 4px; }
+    .status-pedido[data-status="PRONTO"], .status-pedido[data-status="RETIRADO"] { color: #265844; }
+    .status-pedido[data-status="EXPIRADO"], .status-pedido[data-status="CANCELADO"] { color: #a12f36; }
+    .pagina-cliente .secundario { width: auto; }
+    .data-aviso { display: block; color: #5b5866; font-size: 12px; margin-bottom: 6px; }
+    .texto-aviso { margin: 8px 0 0; font-size: 14px; }
+    .ajuda-retirada { margin-top: 20px; font-size: 14px; }
+    .ajuda-retirada summary { cursor: pointer; font-weight: 700; color: #50328f; }
+    .ajuda-retirada p { margin: 8px 0 0; }
+    .conta { flex-wrap: wrap; }
+    .sino { display: inline-flex; align-items: center; gap: 6px; }
     .lista-pedidos {
       list-style: none;
       padding: 0;
@@ -279,12 +293,18 @@
   <header class="container cabecalho">
     <div class="marca">imagina<span>.</span></div>
     <span class="modo">Projeto Armário · Pagamento simulado</span>
+    <nav class="navegacao" id="navegacao" aria-label="Navegação da loja" hidden>
+      <button class="secundario" type="button" id="nav-loja" aria-current="page">Loja</button>
+      <button class="secundario" type="button" id="nav-pedidos">Meus pedidos</button>
+      <button class="secundario sino" type="button" id="nav-avisos"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg> Avisos</button>
+    </nav>
     <div class="conta" id="area-conta" hidden>
       <span class="modo" id="saudacao"></span>
       <button class="secundario botao-curto" id="botao-sair" type="button">Sair</button>
     </div>
   </header>
   <main class="container">
+    <div id="pagina-loja">
     <section class="abertura">
       <h1>Escolha aqui.<br>Retire em nossos lockers.</h1>
       <p>Trabalhamos com produtos e estampas sazonais, por aqui nunca falta imaginação! 
@@ -351,27 +371,28 @@
             <span id="nome-escolhido">Escolha um produto</span>
             <strong id="preco-escolhido">—</strong>
           </div>
-          <p class="ajuda">Ao confirmar, reservamos uma porta do armário e mostramos seu código. Se todas estiverem ocupadas, você entra na fila e recebe um aviso quando chegar sua vez. Não há cobrança.</p>
+          <p class="ajuda">Confirme para reservar uma porta ou entrar na fila. Não há cobrança.</p>
           <button class="primario" id="botao-pagar" type="submit" disabled>Simular pagamento</button>
           <p class="ajuda" id="erro-pagamento" role="alert" hidden></p>
         </form>
         <section id="confirmacao" aria-label="Confirmação do pedido" aria-live="polite" hidden>
           <p class="aprovado">Pagamento simulado aprovado!</p>
           <p id="resumo-confirmado"></p>
-          <p class="ajuda">Acompanhe em Meus pedidos, logo abaixo: a porta, o código e a posição na fila ficam lá.</p>
+          <button class="primario" id="ver-pedidos" type="button" style="margin-bottom: 8px">Acompanhar pedido</button>
           <button class="secundario" id="nova-compra" type="button">Iniciar outra compra</button>
-        </section>
-        <!-- Pedidos do cliente: dá para voltar aqui a qualquer hora e gerar um código novo -->
-        <section id="meus-pedidos" aria-labelledby="titulo-meus-pedidos" hidden>
-          <h2 id="titulo-meus-pedidos">Meus pedidos</h2>
-          <p class="ajuda">Por segurança a loja não guarda seu código. Cada vez que você pede para ver, geramos um novo e o anterior para de funcionar.</p>
-          <ul class="lista-pedidos" id="lista-pedidos" aria-live="polite"></ul>
-          <h2>Avisos</h2>
-          <p class="ajuda">Mensagens que enviaríamos por e-mail.</p>
-          <ul class="lista-pedidos" id="lista-avisos"></ul>
         </section>
       </aside>
     </div>
+    </div>
+    <section class="resumo pagina-cliente" id="meus-pedidos" aria-labelledby="titulo-meus-pedidos" hidden>
+      <h2 id="titulo-meus-pedidos">Meus pedidos</h2>
+      <ul class="lista-pedidos" id="lista-pedidos" aria-live="polite"></ul>
+      <details class="ajuda-retirada"><summary>Ajuda com o código de retirada</summary><p>Quando gerar outro código, o anterior deixa de funcionar. Aguarde o pedido ficar pronto, digite o código no armário e aperte #.</p></details>
+    </section>
+    <section class="resumo pagina-cliente" id="pagina-avisos" aria-labelledby="titulo-avisos" hidden>
+      <h2 id="titulo-avisos">Avisos</h2>
+      <ul class="lista-pedidos" id="lista-avisos"></ul>
+    </section>
   </main>
   <footer class="container">Produtos fictícios · Protótipo de compra e retirada</footer>
   <noscript>Ative o JavaScript no navegador para testar a compra simulada.</noscript>
