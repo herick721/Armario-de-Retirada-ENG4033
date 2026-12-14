@@ -11,13 +11,13 @@ const produtos = {
 
 // Status do pedido (máquina de estados do backend) -> texto para o cliente
 const textosStatus = {
-  NA_FILA: ["Na fila · posição {fila}", "Todas as portas estão ocupadas. Quando uma liberar, ela fica reservada para você e avisamos."],
-  RESERVADO: ["Porta {porta} reservada", "A loja vai colocar seu pedido na porta {porta}. Avisamos quando estiver pronto."],
-  DEPOSITANDO: ["Chegando na porta {porta}", "A loja está colocando seu pedido no armário agora."],
+  NA_FILA: ["Na fila · posição {fila}", "Avisaremos quando uma porta estiver disponível."],
+  RESERVADO: ["Porta {porta} reservada", "Aguarde o aviso de retirada."],
+  DEPOSITANDO: ["Chegando na porta {porta}", "Aguarde a conclusão do depósito."],
   PRONTO: ["Pronto na porta {porta}", "Retire até {prazo}. No armário, digite o código e aperte #."],
-  RETIRANDO: ["Porta {porta} destravada", "Abra, retire seu pedido e feche a porta."],
+  RETIRANDO: ["Porta {porta} destravada", "Abra a porta e retire seu pedido."],
   RETIRADO: ["Retirado", "Pedido retirado. Obrigado!"],
-  EXPIRADO: ["Prazo vencido", "O prazo acabou e o código não vale mais. A loja vai recolher o pedido e falar com você."],
+  EXPIRADO: ["Prazo vencido", "Código inválido. Aguarde o contato da loja."],
   RECOLHENDO: ["Prazo vencido", "A loja está recolhendo o pedido."],
   DEVOLVIDO: ["Recolhido pela loja", "Fale com a loja para combinar a retirada."],
   CANCELADO: ["Cancelado", "Pedido cancelado e pagamento estornado (simulado)."],
@@ -73,7 +73,8 @@ function mostrarLogado(cliente) {
   el("area-conta").hidden = false;
   el("formulario-conta").hidden = true;
   el("formulario-pagamento").hidden = !el("confirmacao").hidden;
-  el("meus-pedidos").hidden = false;
+  el("navegacao").hidden = false;
+  mostrarPagina("loja");
   atualizarPedidos();
 }
 
@@ -83,7 +84,12 @@ function mostrarDeslogado() {
   el("formulario-conta").hidden = false;
   el("formulario-pagamento").hidden = true;
   el("confirmacao").hidden = true;
-  el("meus-pedidos").hidden = true;
+  el("navegacao").hidden = true;
+  mostrarPagina("loja");
+  Object.keys(codigosVistos).forEach(function (id) { delete codigosVistos[id]; });
+  ultimaVersao = "";
+  el("lista-pedidos").replaceChildren();
+  el("lista-avisos").replaceChildren();
 }
 
 function alternarModo() {
@@ -210,9 +216,16 @@ function desenharPedidos(pedidos) {
     const nome = document.createElement("strong");
     nome.textContent = pedido.produto;
     const situacao = document.createElement("p");
-    situacao.className = "ajuda";
-    situacao.textContent = titulo + ". " + texto;
+    situacao.className = "status-pedido";
+    situacao.dataset.status = pedido.status;
+    situacao.textContent = titulo;
     item.append(nome, situacao);
+    if (!["RETIRADO", "CANCELADO"].includes(pedido.status)) {
+      const detalhe = document.createElement("p");
+      detalhe.className = "ajuda";
+      detalhe.textContent = texto;
+      item.append(detalhe);
+    }
     if (pedido.pode_gerar_codigo) {
       if (codigosVistos[pedido.id]) {
         const codigo = document.createElement("p");
@@ -234,14 +247,23 @@ function desenharPedidos(pedidos) {
 function desenharAvisos(avisos) {
   const lista = el("lista-avisos");
   lista.replaceChildren();
+  if (avisos.length === 0) {
+    const vazio = document.createElement("li");
+    vazio.textContent = "Nenhum aviso por enquanto.";
+    lista.append(vazio);
+  }
   avisos.forEach(function (aviso) {
     const item = document.createElement("li");
     const titulo = document.createElement("strong");
     titulo.textContent = aviso.assunto;
     const texto = document.createElement("p");
-    texto.className = "ajuda";
-    texto.textContent = formatarData(aviso.quando) + " · " + aviso.texto;
-    item.append(titulo, texto);
+    texto.className = "texto-aviso";
+    texto.textContent = aviso.texto;
+    const data = document.createElement("time");
+    data.className = "data-aviso";
+    data.dateTime = aviso.quando;
+    data.textContent = formatarData(aviso.quando);
+    item.append(data, titulo, texto);
     lista.append(item);
   });
 }
@@ -281,6 +303,22 @@ async function gerarCodigo(pedidoId) {
   }
   atualizarPedidos();
 }
+
+// ---------- navegação ----------
+function mostrarPagina(pagina) {
+  el("pagina-loja").hidden = pagina !== "loja";
+  el("meus-pedidos").hidden = pagina !== "pedidos";
+  el("pagina-avisos").hidden = pagina !== "avisos";
+  ["loja", "pedidos", "avisos"].forEach(function (nome) {
+    const botao = el("nav-" + nome);
+    if (nome === pagina) botao.setAttribute("aria-current", "page");
+    else botao.removeAttribute("aria-current");
+  });
+}
+["loja", "pedidos", "avisos"].forEach(function (pagina) {
+  el("nav-" + pagina).addEventListener("click", function () { mostrarPagina(pagina); });
+});
+el("ver-pedidos").addEventListener("click", function () { mostrarPagina("pedidos"); });
 
 // ---------- início ----------
 
