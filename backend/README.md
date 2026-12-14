@@ -14,6 +14,7 @@ pip install -r backend/requirements.txt
 # MongoDB precisa estar rodando (padrão: mongodb://localhost:27017)
 export SECRET_KEY="uma-frase-longa-e-aleatoria"      # Windows: set SECRET_KEY=...
 export PAINEL_SENHA="outra-senha"
+export CODIGO_MESTRE="246810"                     # opcional: 6 dígitos de emergência (PowerShell: $env:CODIGO_MESTRE = "246810")
 
 python -m backend.main --fake                 # sem Arduino: bancada do painel e terminal fazem o hardware
 python -m backend.main                        # com o Arduino em SERIAL_PORT (padrão /dev/ttyACM0)
@@ -27,7 +28,7 @@ python -m backend.main --fake --host 0.0.0.0  # abre na rede local (celular na m
 | http://localhost:8000/docs | documentação da API |
 
 Variáveis de ambiente (todas em `config.py`): `SECRET_KEY`, `PAINEL_USUARIO`,
-`PAINEL_SENHA`, `MONGO_URL`, `MONGO_DB`, `SERIAL_PORT`, `NUM_PORTAS`,
+`PAINEL_SENHA`, `CODIGO_MESTRE`, `MONGO_URL`, `MONGO_DB`, `SERIAL_PORT`, `NUM_PORTAS`,
 `LOCAL_ARMARIO`, `PRAZO_RETIRADA_MIN` (padrão 48 h), `PRAZO_DEPOSITO_MIN`
 (padrão 4 h), `COOKIE_SEGURO`, `URL_PUBLICA`, `NOTIFICACAO_MODO` e `SMTP_*`.
 Na demo, `PRAZO_RETIRADA_MIN=2` mostra a expiração sem esperar.

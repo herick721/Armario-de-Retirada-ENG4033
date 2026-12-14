@@ -127,6 +127,7 @@ em 30 s (`nao fechou em 30 s`). `S` mostra o estado e `L` tranca tudo.
 |---|---|
 | `PING` | responde `PONG` (só se o B estiver respondendo) |
 | `UNLOCK 1` | porta 1 destrava; abra e feche: aparece `DOOR 1 CLOSED` e ela tranca |
+| `LOCK 1` / `LOCK` | tranca a porta 1 / todas na hora (emergência), sem `DOOR` |
 | `LCD Oi\|Teste` | LCD mostra "Oi" e "Teste" |
 | `BEEP ALARM` | buzzer e LED 13 por 6 s |
 | 6 dígitos + `#` no teclado | aparece `CODE 123456` |
@@ -194,6 +195,7 @@ O B é o endereço 8. O A consulta o B a cada 50 ms.
 |---|---|---|
 | A → B | `'U'`, n | destrava a porta n |
 | A → B | `'L'`, 0 | tranca tudo que está destravado |
+| A → B | `'L'`, n | tranca só a porta n (`LOCK n` do PC) |
 | A → B | `'R'`, 0 | o A já viu que o B reiniciou |
 | B → A | estado, estado invertido | bit 0 e 1: porta 1 e 2 fechou (clique) depois da última destrava; bit 2 e 3: trava 1 e 2 destravada; bit 7: o B reiniciou |
 

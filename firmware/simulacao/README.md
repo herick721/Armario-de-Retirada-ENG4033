@@ -13,7 +13,7 @@ python firmware/simulacao/teste_integracao.py
 ```
 
 O teste sobe o backend com mongomock, conecta na "porta serial" da simulação e
-passa por 10 cenários, mostrando cada linha trocada, o LCD e os servos:
+passa por 13 cenários, mostrando cada linha trocada, o LCD e os servos:
 
 1. o backend abre a serial: `HELLO 2`, LCD de repouso, `PONG`;
 2. depósito: `UNLOCK`, servo destrava, abrir não manda nada, o clique de
@@ -26,7 +26,10 @@ passa por 10 cenários, mostrando cada linha trocada, o LCD e os servos:
 7. B fora do ar: LCD de erro, sem `PONG`, o painel recusa depósito (503);
 8. B reinicia no meio de um depósito: o backend desfaz na hora;
 9. PC sem `PING` por 6 s: trava fecha, "Sistema offline", volta com `HELLO`;
-10. clique no primeiro 1 s depois de destravar (servo tremendo) não conta.
+10. clique no primeiro 1 s depois de destravar (servo tremendo) não conta;
+11. código mestre no teclado abre as duas portas; de novo, `LOCK` tranca as duas;
+12. emergência pelo painel: abre e tranca uma porta, depois todas;
+13. 3 erros: o LCD conta os segundos do bloqueio e o código mestre ainda abre.
 
 Arquivos:
 

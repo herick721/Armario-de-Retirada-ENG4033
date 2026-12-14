@@ -15,6 +15,10 @@ VENCIDO = ("Prazo vencido", "Fale com a loja")
 NAO_PRONTO = ("Pedido ainda nao", "foi depositado")
 JA_DESTRAVADA = ("Porta {porta} ja", "esta destravada")
 FALHA = ("Falha ao abrir", "Tente de novo")
+MESTRE_ABRIU = ("Codigo mestre", "Portas abertas")
+MESTRE_TRANCOU = ("Codigo mestre", "Portas trancadas")
+LOJA_ABRIU = ("Loja abriu", "{quais}")       # quais: "porta 1" ou "todas as portas"
+LOJA_TRANCOU = ("Loja trancou", "{quais}")
 
 
 def lcd(mensagem: tuple[str, str], **valores) -> str:

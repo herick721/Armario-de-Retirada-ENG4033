@@ -6,7 +6,7 @@
   repassa. Protocolo com o PC em docs/contratos.md:
 
     A -> PC: HELLO 2 | CODE 482913 | DOOR 1 CLOSED | PONG
-    PC -> A: UNLOCK 1 | LCD linha1|linha2 | BEEP OK/ERR/ALARM | PING
+    PC -> A: UNLOCK 1 | LOCK [1] | LCD linha1|linha2 | BEEP OK/ERR/ALARM | PING
 
   A chave de cada porta so da um click quando a porta fecha. O B conta o click
   so com a porta destravada; o A repassa como DOOR n CLOSED ("destravou, abriu
@@ -48,7 +48,7 @@ const unsigned long TEMPO_RESPOSTA       = 3000;   // espera o PC responder um C
 // ---------- protocolo I2C (igual no sketch do B) ----------
 const byte ENDERECO_B    = 8;
 const byte CMD_DESTRAVAR = 'U';  // + numero da porta
-const byte CMD_TRANCAR   = 'L';  // tranca tudo que esta destravado
+const byte CMD_TRANCAR   = 'L';  // + numero da porta, ou 0 para trancar tudo
 const byte CMD_CIENTE    = 'R';  // vi que o B reiniciou
 const byte BIT_REINICIOU = 7;    // no estado: bit 0..1 porta fechou depois de destravar, bit 7 B reiniciou
 
@@ -252,6 +252,19 @@ void tratarComando(char *cmd) {
     char n = cmd[7];
     if (cmd[8] == '\0' && n >= '1' && n < '1' + NUM_PORTAS && estadoB == B_OK && !pcSumiu) {
       enviarAoB(CMD_DESTRAVAR, n - '0');
+    }
+    return;
+  }
+
+  // Emergencia (codigo mestre ou painel): LOCK tranca todas, LOCK n so a porta n
+  if (strcmp(cmd, "LOCK") == 0) {
+    if (estadoB == B_OK) enviarAoB(CMD_TRANCAR, 0);
+    return;
+  }
+  if (strncmp(cmd, "LOCK ", 5) == 0) {
+    char n = cmd[5];
+    if (cmd[6] == '\0' && n >= '1' && n < '1' + NUM_PORTAS && estadoB == B_OK) {
+      enviarAoB(CMD_TRANCAR, n - '0');
     }
     return;
   }

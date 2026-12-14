@@ -11,6 +11,10 @@ Regras (seção Segurança do documento do projeto):
   - 3 erros seguidos bloqueiam o teclado por 60 s; cada novo bloqueio dobra
     o tempo, até 15 min. Os erros zeram após 15 min sem errar e os bloqueios
     após 30 min, então quem errou e foi embora não prejudica o próximo.
+  - código mestre (config.CODIGO_MESTRE_HMAC): também só o HMAC. Durante o
+    bloqueio o teclado ainda confere TENTATIVAS_NO_BLOQUEIO códigos, para o
+    lojista conseguir usar o mestre; o resto é ignorado até o bloqueio
+    acabar, então ninguém fica chutando o mestre com o teclado bloqueado.
 """
 import hashlib
 import hmac
@@ -35,11 +39,16 @@ def gerar_codigo() -> tuple[str, str]:
     while True:
         codigo = f"{secrets.randbelow(10**6):06d}"  # 000000 a 999999
         codigo_hmac = calcular_hmac(codigo)
-        if not db.existe_codigo_ativo(codigo_hmac):
+        if codigo_hmac != config.CODIGO_MESTRE_HMAC and not db.existe_codigo_ativo(codigo_hmac):
             return codigo, codigo_hmac
 
 
 # ---------- validação ----------
+
+def eh_codigo_mestre(codigo: str) -> bool:
+    mestre = config.CODIGO_MESTRE_HMAC
+    return mestre is not None and hmac.compare_digest(calcular_hmac(codigo), mestre)
+
 
 def identificar(codigo: str) -> tuple[dict | None, str]:
     """Descobre a que pedido o código pertence. NÃO muda nada no banco.
@@ -108,13 +117,22 @@ def registrar_erro() -> tuple[int, int]:
         return config.ERROS_PARA_BLOQUEAR - erros, 0
     bloqueios += 1
     duracao = min(config.BLOQUEIO_INICIAL * 2 ** (bloqueios - 1), config.BLOQUEIO_MAXIMO)
-    db.salvar_teclado(erros=0, bloqueios=bloqueios, ultimo_erro=agora,
+    db.salvar_teclado(erros=0, bloqueios=bloqueios, ultimo_erro=agora, tentativas_no_bloqueio=0,
                       bloqueado_ate=agora + timedelta(seconds=duracao))
     return 0, duracao
 
 
+def gastar_tentativa_no_bloqueio() -> bool:
+    """Teclado bloqueado e chegou um código. False = acabaram as tentativas: ignora."""
+    usadas = db.ler_teclado()["tentativas_no_bloqueio"]
+    if usadas >= config.TENTATIVAS_NO_BLOQUEIO:
+        return False
+    db.salvar_teclado(tentativas_no_bloqueio=usadas + 1)
+    return True
+
+
 def registrar_acerto() -> None:
-    db.salvar_teclado(erros=0, bloqueios=0, bloqueado_ate=None, ultimo_erro=None)
+    db.salvar_teclado(erros=0, bloqueios=0, bloqueado_ate=None, ultimo_erro=None, tentativas_no_bloqueio=0)
 
 
 def destravar_teclado() -> None:

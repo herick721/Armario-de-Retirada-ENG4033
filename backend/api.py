@@ -13,6 +13,7 @@ Painel (HTTP Basic, usuário do lojista):
   GET  /api/painel                  portas + pedidos + eventos + Arduino numa resposta só
   POST /api/pedidos/{id}/depositar | recolher | cancelar
   POST /api/teclado/destravar
+  POST /api/emergencia/abrir | trancar   {porta: n} ou {} para todas
   POST /api/arduino/comando         comando manual do protocolo (teste)
 
 Demo (só com --fake): POST /api/demo/linha, /api/demo/portas/{n}/retirar,
@@ -59,6 +60,10 @@ class NovoPedido(BaseModel):
 
 class Comando(BaseModel):
     comando: str = Field(examples=["UNLOCK 1", "BEEP OK", "LCD Ola|Mundo"])
+
+
+class Emergencia(BaseModel):
+    porta: int | None = Field(default=None, examples=[1], description="sem porta = todas")
 
 
 class LinhaArduino(BaseModel):
@@ -267,6 +272,7 @@ def criar_app(fake: bool = False, database=None, iniciar_serial: bool = True) ->
             "eventos": db.listar_eventos(30),
             "arduino": ponte.status(),
             "teclado_bloqueado_por": codigos.segundos_de_bloqueio(),
+            "portas_em_emergencia": armario.portas_em_emergencia(),
             "demo": fake,
         }
 
@@ -288,6 +294,16 @@ def criar_app(fake: bool = False, database=None, iniciar_serial: bool = True) ->
     def destravar_teclado():
         armario.destravar_teclado()
         return {"ok": True}
+
+    @app.post("/api/emergencia/abrir", dependencies=painel_auth)
+    def abrir_emergencia(entrada: Emergencia):
+        """Destrava sem pedido (uma porta ou todas). Tranca no clique de fechar ou em 30 s."""
+        return {"abertas": executar(armario.abrir_emergencia_painel, entrada.porta)}
+
+    @app.post("/api/emergencia/trancar", dependencies=painel_auth)
+    def trancar_emergencia(entrada: Emergencia):
+        """Tranca na hora (uma porta ou todas). Operação em andamento é desfeita."""
+        return {"trancadas": executar(armario.trancar_emergencia_painel, entrada.porta)}
 
     @app.post("/api/arduino/comando", dependencies=painel_auth)
     def enviar_comando(entrada: Comando):

@@ -73,6 +73,7 @@ sozinha do FastAPI em `http://localhost:8000/docs`.
 | Arduino → PC | `DOOR 1 CLOSED` | clique de fechar da porta 1 depois de um `UNLOCK` (ela abriu e fechou) |
 | Arduino → PC | `PONG` | resposta ao `PING` |
 | PC → Arduino | `UNLOCK 1` | destrava; o firmware tranca no clique de fechar, ou em 30 s se não houver clique |
+| PC → Arduino | `LOCK 1` / `LOCK` | emergência: tranca a porta 1 / todas na hora (não gera `DOOR`) |
 | PC → Arduino | `LCD linha1\|linha2` | até 16 caracteres por linha, sem acento |
 | PC → Arduino | `BEEP OK` / `BEEP ERR` / `BEEP ALARM` | sinal sonoro |
 | PC → Arduino | `PING` | a cada 2 s; sem `PING` por 6 s o firmware tranca tudo |
@@ -99,8 +100,9 @@ O que o firmware garante (`firmware/README.md`):
 - não há LED por porta nem comando de LED.
 
 Os textos do LCD ficam em `backend/mensagens.py` (um teste confere os 16
-caracteres). Mensagens temporárias (código inválido, bloqueio) voltam ao
-repouso sozinhas depois de 5 s ou do fim do bloqueio.
+caracteres). Mensagens temporárias (código inválido etc.) voltam ao repouso
+sozinhas depois de 5 s. Com o teclado bloqueado o PC manda `LCD
+Bloqueado|Aguarde 59s` a cada segundo (contagem regressiva) até acabar.
 
 ## 4. API
 
@@ -131,11 +133,13 @@ criado_em, expira_em, retirado_em, pode_gerar_codigo`.
 | Método e rota | O que faz |
 |---|---|
 | `GET /painel` | página (o navegador pede a senha aqui e reenvia nas chamadas) |
-| `GET /api/painel` | `{portas, pedidos, eventos, arduino, teclado_bloqueado_por, demo}` |
+| `GET /api/painel` | `{portas, pedidos, eventos, arduino, teclado_bloqueado_por, portas_em_emergencia, demo}` |
 | `POST /api/pedidos/{id}/depositar` | `RESERVADO` → `DEPOSITANDO` + `UNLOCK` |
 | `POST /api/pedidos/{id}/recolher` | `EXPIRADO` → `RECOLHENDO` + `UNLOCK` |
 | `POST /api/pedidos/{id}/cancelar` | `NA_FILA`/`RESERVADO` → `CANCELADO`, a fila anda |
 | `POST /api/teclado/destravar` | zera o bloqueio do teclado |
+| `POST /api/emergencia/abrir` | `{porta: n}` ou `{}` (todas): `UNLOCK` sem pedido → `{abertas: [..]}` |
+| `POST /api/emergencia/trancar` | `{porta: n}` ou `{}` (todas): `LOCK`; desfaz operação em andamento → `{trancadas: [..]}` |
 | `POST /api/arduino/comando` | `{comando}` do protocolo (teste) |
 
 Porta no painel: `{id, estado: LIVRE|RESERVADA|OCUPADA, pedido_id,
@@ -159,7 +163,13 @@ Evento: `{quando, tipo, nivel: "info"|"alerta", detalhe, porta_id, pedido_id}`.
 - Teclado: 3 erros bloqueiam por 60 s, dobrando até 15 min. Os erros zeram
   depois de 15 min sem errar e os bloqueios depois de 30 min. Código vencido ou
   digitado de novo durante a retirada não conta como erro. O lojista pode
-  destravar pelo painel.
+  destravar pelo painel. O LCD mostra os segundos do bloqueio passando.
+- Código mestre (`CODIGO_MESTRE`, 6 dígitos, opcional): no teclado abre todas
+  as portas, ou tranca todas se alguma estiver destravada, e libera o teclado.
+  Só o HMAC fica em memória e nenhum código de cliente sai igual a ele. Com o
+  teclado bloqueado só 3 códigos ainda são conferidos (e só o mestre vale);
+  depois nem o mestre, então não dá para chutá-lo durante o bloqueio. Cada
+  abertura vira `ALERTA_ABERTURA_EMERGENCIA` no painel.
 - Senha do cliente: `hashlib.scrypt` (n=2¹⁴, r=8, p=1) com sal de 16 bytes.
   5 senhas erradas para o mesmo e-mail em 15 min bloqueiam o login desse e-mail.
 - Sessão: token aleatório em cookie `HttpOnly` + `SameSite=Lax`

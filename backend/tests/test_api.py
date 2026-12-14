@@ -150,7 +150,7 @@ def test_sem_pong_o_deposito_da_503():
 
 def test_paginas_e_arquivos_da_interface(c):
     assert c.get("/loja").status_code == 200
-    for arquivo in ["/loja.js", "/painel.css", "/painel.js", "/imagens/caneca.jpg"]:
+    for arquivo in ["/loja.js", "/painel.css", "/painel.js", "/painel-emergencia.js", "/imagens/caneca.jpg"]:
         assert c.get(arquivo).status_code == 200, arquivo
     assert c.get("/simulador.js").status_code == 404  # removido: o painel fala com o backend
     assert c.get("/loja.html").status_code == 404     # só .css e .js são servidos soltos
@@ -158,7 +158,7 @@ def test_paginas_e_arquivos_da_interface(c):
 
 
 def test_mensagens_cabem_no_lcd():
-    valores = {"porta": 2, "restantes": 2, "segundos": 900}
+    valores = {"porta": 2, "restantes": 2, "segundos": 900, "quais": "todas as portas"}
     for nome in dir(mensagens):
         mensagem = getattr(mensagens, nome)
         if isinstance(mensagem, tuple):
