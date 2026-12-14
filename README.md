@@ -38,6 +38,6 @@ Armario-de-Retirada-ENG4033/
 
 | Parte | Responsável |
 |---|---|
-| Firmware | Samuel Tourinho |
+| Firmware e montagem | Samuel Tourinho |
 | Backend e segurança | Herick Pinheiro |
-| Interface e montagem | Helena Gerk |
+| Interface | Helena Gerk |
