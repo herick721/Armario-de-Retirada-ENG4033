@@ -8,19 +8,24 @@ Fluxo (os status estão em estados.py):
               senão        -> NA_FILA   (cliente vê a posição; quando uma porta
                                          liberar, a fila anda e ele é avisado)
   Depósito    lojista, já no armário, clica Depositar -> DEPOSITANDO + UNLOCK
-              porta abriu e fechou -> PRONTO (prazo de retirada começa, cliente avisado)
-              porta não abriu      -> volta a RESERVADO (é só clicar de novo)
+              porta fechou          -> PRONTO (prazo de retirada começa, cliente avisado)
+              não fechou a tempo    -> volta a RESERVADO (é só clicar de novo)
   Retirada    código certo -> RETIRANDO + UNLOCK
-              porta abriu        -> RETIRADO (só aqui o código morre)
-              porta não abriu    -> volta a PRONTO, o MESMO código continua valendo
+              porta fechou          -> RETIRADO (só aqui o código morre)
+              não fechou a tempo    -> volta a PRONTO, o MESMO código continua valendo
   Expiração   prazo passou -> EXPIRADO; Recolher -> RECOLHENDO -> DEVOLVIDO
+
+A chave de cada porta só dá um clique quando a porta fecha, e o firmware só
+conta o clique com a porta destravada: DOOR n CLOSED quer dizer "destravou,
+abriu e fechou". Ninguém vê a porta abrir, por isso não há DOOR n OPEN nem
+alarme de porta aberta. Sem clique em TRAVA_FIRMWARE s o firmware tranca e o
+backend desfaz a operação (pode ser que a porta nem abriu, ou que ficou aberta:
+vira alerta para o lojista conferir).
 
 Tudo que importa fica no banco (status + `desde`); a memória só guarda
 quando o LCD deve voltar ao repouso. Um único lock (RLock) em volta de cada
 operação garante que a thread da serial, a das tarefas e as rotas da API
 não pisam uma na outra, e que duas compras não pegam a mesma porta.
-
-Porta que abre sem operação é violação: BEEP ALARM e alerta.
 """
 import secrets
 import threading
@@ -70,7 +75,6 @@ class Armario:
                 "porta_id": None,
                 "prazo_deposito": None,
                 "expira_em": None,
-                "porta_abriu": False,
             }
             db.inserir_pedido(pedido)
             db.registrar_evento("PEDIDO_CRIADO", f"{produto['nome']} para {cliente['nome']}",
@@ -99,14 +103,14 @@ class Armario:
         with self._lock:
             pedido = self._exigir(pedido_id, "RESERVADO", "depositar")
             self._exigir_arduino()
-            pedido = estados.aplicar(pedido, "iniciar_deposito", porta_abriu=False)
+            pedido = estados.aplicar(pedido, "iniciar_deposito")
             return self._destravar(pedido, msg.DEPOSITO)
 
     def iniciar_recolha(self, pedido_id: str) -> dict:
         with self._lock:
             pedido = self._exigir(pedido_id, "EXPIRADO", "recolher")
             self._exigir_arduino()
-            pedido = estados.aplicar(pedido, "iniciar_recolha", porta_abriu=False)
+            pedido = estados.aplicar(pedido, "iniciar_recolha")
             return self._destravar(pedido, msg.RECOLHA)
 
     def cancelar(self, pedido_id: str) -> dict:
@@ -128,21 +132,16 @@ class Armario:
             self._enviar_sem_falhar(msg.lcd(msg.REPOUSO))
             self._lcd_repouso_em = None
 
-    def unlock_manual(self, porta_id: int) -> None:
-        """Rota de teste do painel: a porta abrir logo depois não é violação."""
-        with self._lock:
-            db.atualizar_porta(porta_id, manual_ate=db.agora() + timedelta(seconds=config.TEMPO_UNLOCK_MANUAL))
-
     # ================= Arduino =================
 
     def arduino_ligou(self, linha: str) -> None:
         """HELLO: o Arduino (re)iniciou e trancou tudo. Operações em andamento são desfeitas."""
         with self._lock:
             db.registrar_evento("ARDUINO_LIGOU", linha)
-            for porta in db.listar_portas():
-                pedido = db.operacao_na_porta(porta["_id"])
+            for porta_id in config.PORTAS:
+                pedido = db.operacao_na_porta(porta_id)
                 if pedido:
-                    self._operacao_falhou(pedido, "Arduino reiniciou")
+                    self._operacao_falhou(pedido, "Arduino reiniciou", conferir=True)
             self._enviar_sem_falhar(msg.lcd(msg.REPOUSO))
             self._lcd_repouso_em = None
 
@@ -165,53 +164,33 @@ class Armario:
                 return
 
             codigos.registrar_acerto()
-            pedido = estados.aplicar(pedido, "iniciar_retirada", porta_abriu=False)
+            pedido = estados.aplicar(pedido, "iniciar_retirada")
             try:
                 self._destravar(pedido, msg.RETIRADA)
                 self._enviar_sem_falhar("BEEP OK")
             except ConnectionError:
                 pass  # _destravar já voltou o pedido para PRONTO e avisou o painel
 
-    def porta_mudou(self, porta_id: int, aberta: bool) -> None:
+    def porta_fechou(self, porta_id: int) -> None:
+        """DOOR n CLOSED: clique de fechar depois de um UNLOCK. A operação da porta aconteceu."""
         with self._lock:
-            porta = db.buscar_porta(porta_id)
-            if porta is None:
+            if porta_id not in config.PORTAS:
                 db.registrar_evento("MENSAGEM_INVALIDA", f"porta {porta_id} não existe")
                 return
-            agora = db.agora()
-            db.atualizar_porta(porta_id, aberta=aberta, aberta_desde=agora if aberta else None, alertou_aberta=False)
-            db.registrar_evento("PORTA_ABERTA" if aberta else "PORTA_FECHADA",
-                                f"porta {porta_id} {'abriu' if aberta else 'fechou'}", porta_id=porta_id)
-
+            db.registrar_evento("PORTA_FECHADA", f"porta {porta_id} fechou", porta_id=porta_id)
             pedido = db.operacao_na_porta(porta_id)
-            if aberta:
-                if pedido is None:
-                    manual = porta.get("manual_ate")
-                    if manual and manual > agora:
-                        db.atualizar_porta(porta_id, manual_ate=None)
-                    else:
-                        db.registrar_evento("ALERTA_VIOLACAO", f"porta {porta_id} abriu sem UNLOCK", porta_id=porta_id)
-                        self._enviar_sem_falhar("BEEP ALARM")
-                elif pedido["status"] == "RETIRANDO":
-                    # a porta abriu de verdade: agora sim o código morre
-                    estados.aplicar(pedido, "porta_abriu", retirado_em=agora, codigo_hmac=None)
-                else:
-                    db.marcar_pedido(pedido["_id"], porta_abriu=True)
-                return
-
-            # fechou
-            if pedido and pedido.get("porta_abriu"):
+            if pedido:
+                agora = db.agora()
                 if pedido["status"] == "DEPOSITANDO":
                     pronto = estados.aplicar(
                         pedido, "depositar", expira_em=agora + timedelta(minutes=config.PRAZO_RETIRADA_MIN))
                     notificacoes.avisar(pronto, "pronto")
-                elif pedido["status"] == "RECOLHENDO":
+                elif pedido["status"] == "RETIRANDO":
+                    estados.aplicar(pedido, "retirar", retirado_em=agora, codigo_hmac=None)  # o código morre aqui
+                else:  # RECOLHENDO
                     estados.aplicar(pedido, "recolher", codigo_hmac=None)
-                self._enviar_sem_falhar(msg.lcd(msg.REPOUSO))
-            elif not pedido and db.pedido_na_porta(porta_id) is None:
-                # retirada terminou (pedido já RETIRADO) ou porta vazia fechada
-                self._enviar_sem_falhar(msg.lcd(msg.REPOUSO))
-            self._avancar_fila()  # porta fechada e vazia: a fila pode andar
+            self._enviar_sem_falhar(msg.lcd(msg.REPOUSO))
+            self._avancar_fila()  # se a porta ficou vazia, a fila pode andar
 
     # ================= tarefas periódicas =================
 
@@ -220,9 +199,9 @@ class Armario:
         with self._lock:
             agora = db.agora()
 
-            # porta destravada que não abriu: desfaz, sem perder nada
-            for pedido in db.operacoes_vencidas(agora - timedelta(seconds=config.TEMPO_PARA_ABRIR)):
-                self._operacao_falhou(pedido, f"porta não abriu em {config.TRAVA_FIRMWARE} s")
+            # porta destravada sem clique de fechar: o firmware já trancou, desfaz
+            for pedido in db.operacoes_vencidas(agora - timedelta(seconds=config.TEMPO_PARA_FECHAR)):
+                self._operacao_falhou(pedido, f"porta não fechou em {config.TRAVA_FIRMWARE} s", conferir=True)
                 self._enviar_sem_falhar(msg.lcd(msg.REPOUSO))
 
             # prazo de retirada
@@ -241,16 +220,6 @@ class Armario:
                 db.registrar_evento("ALERTA_DEPOSITO_ATRASADO",
                                     f"porta {pedido['porta_id']} reservada e ainda sem depósito",
                                     porta_id=pedido["porta_id"], pedido_id=pedido["_id"])
-
-            # porta aberta demais
-            for porta in db.listar_portas():
-                desde = porta.get("aberta_desde")
-                if porta["aberta"] and desde and not porta.get("alertou_aberta") \
-                        and (agora - desde).total_seconds() > config.TEMPO_PORTA_ABERTA:
-                    db.atualizar_porta(porta["_id"], alertou_aberta=True)
-                    db.registrar_evento("ALERTA_PORTA_ABERTA_DEMAIS",
-                                        f"porta {porta['_id']} aberta há mais de {config.TEMPO_PORTA_ABERTA}s",
-                                        porta_id=porta["_id"])
 
             # LCD volta ao repouso depois de mensagem temporária
             if self._lcd_repouso_em and agora >= self._lcd_repouso_em:
@@ -277,7 +246,7 @@ class Armario:
             pedido = db.pedido_na_porta(porta_id)
             if pedido is None or pedido["status"] != "PRONTO":
                 raise OperacaoRecusada("não há pedido pronto nessa porta")
-            pedido = estados.aplicar(pedido, "iniciar_retirada", porta_abriu=False)
+            pedido = estados.aplicar(pedido, "iniciar_retirada")
             db.registrar_evento("DEMO_CODIGO_VALIDO", f"bancada simulou código da porta {porta_id}",
                                 porta_id=porta_id, pedido_id=pedido["_id"])
             return self._destravar(pedido, msg.RETIRADA)
@@ -309,14 +278,10 @@ class Armario:
         return codigo
 
     def _porta_livre(self) -> int | None:
-        """Primeira porta fechada, sem pedido e sem destravamento manual."""
-        agora = db.agora()
-        for porta in db.listar_portas():
-            manual = porta.get("manual_ate")
-            if porta["aberta"] or (manual and manual > agora):
-                continue
-            if db.pedido_na_porta(porta["_id"]) is None:
-                return porta["_id"]
+        """Primeira porta sem pedido."""
+        for porta_id in config.PORTAS:
+            if db.pedido_na_porta(porta_id) is None:
+                return porta_id
         return None
 
     def _avancar_fila(self, sem_aviso: str | None = None) -> None:
@@ -345,7 +310,8 @@ class Armario:
         self._enviar_sem_falhar(msg.lcd(lcd, porta=porta_id))
         return db.buscar_pedido(pedido["_id"])
 
-    def _operacao_falhou(self, pedido: dict, motivo: str) -> None:
+    def _operacao_falhou(self, pedido: dict, motivo: str, conferir: bool = False) -> None:
+        """Desfaz a operação. conferir=True: a porta pode ter ficado aberta, vira alerta."""
         evento = {"DEPOSITANDO": "deposito_falhou", "RETIRANDO": "retirada_falhou",
                   "RECOLHENDO": "recolha_falhou"}[pedido["status"]]
         try:
@@ -354,8 +320,13 @@ class Armario:
             return
         tipo = {"deposito_falhou": "DEPOSITO", "retirada_falhou": "RETIRADA", "recolha_falhou": "RECOLHA"}[evento]
         extra = " (o código continua valendo)" if tipo == "RETIRADA" else ""
-        db.registrar_evento(f"{tipo}_NAO_ABERTA", f"{motivo}{extra}",
-                            porta_id=pedido["porta_id"], pedido_id=pedido["_id"])
+        if conferir:
+            db.registrar_evento(f"ALERTA_{tipo}_SEM_FECHAR",
+                                f"{motivo}: confira se a porta {pedido['porta_id']} ficou aberta{extra}",
+                                porta_id=pedido["porta_id"], pedido_id=pedido["_id"])
+        else:
+            db.registrar_evento(f"{tipo}_DESFEITO", f"{motivo}{extra}",
+                                porta_id=pedido["porta_id"], pedido_id=pedido["_id"])
 
     def _codigo_errado(self, motivo: str, pedido: dict | None) -> None:
         self._enviar_sem_falhar("BEEP ERR")

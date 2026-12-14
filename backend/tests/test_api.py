@@ -108,7 +108,7 @@ def test_painel_no_formato_da_interface(c):
     c.post(f"/api/pedidos/{pedido['id']}/depositar", auth=SENHA)
     dados = c.get("/api/painel", auth=SENHA).json()
     assert dados["portas"][0]["operacao"] == {"tipo": "DEPÓSITO", "pedido_id": pedido["id"], "alerta": False}
-    assert dados["portas"][1] == {"id": 2, "estado": "LIVRE", "aberta": False, "pedido_id": None, "operacao": None}
+    assert dados["portas"][1] == {"id": 2, "estado": "LIVRE", "pedido_id": None, "operacao": None}
     assert dados["pedidos"][0]["cliente"] == "Ana"
     assert all(e["detalhe"] for e in dados["eventos"])  # nenhuma linha em branco no painel
     assert dados["demo"] is True
@@ -134,7 +134,7 @@ def test_rotas_de_demo_so_existem_no_modo_fake():
     app = criar_app(fake=False, database=mongomock.MongoClient(tz_aware=True).db, iniciar_serial=False)
     with TestClient(app) as cliente:
         assert cliente.post("/api/demo/reiniciar", auth=SENHA).status_code == 404
-        assert cliente.post("/api/demo/linha", json={"linha": "DOOR 1 OPEN"}, auth=SENHA).status_code == 404
+        assert cliente.post("/api/demo/linha", json={"linha": "DOOR 1 CLOSED"}, auth=SENHA).status_code == 404
 
 
 def test_sem_pong_o_deposito_da_503():

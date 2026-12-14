@@ -5,8 +5,12 @@
   O PC decide tudo (codigo certo, qual porta abre, o texto do LCD); o A so
   repassa. Protocolo com o PC em docs/contratos.md:
 
-    A -> PC: HELLO 2 | CODE 482913 | DOOR 1 OPEN | DOOR 1 CLOSED | PONG
+    A -> PC: HELLO 2 | CODE 482913 | DOOR 1 CLOSED | PONG
     PC -> A: UNLOCK 1 | LCD linha1|linha2 | BEEP OK/ERR/ALARM | PING
+
+  A chave de cada porta so da um click quando a porta fecha. O B conta o click
+  so com a porta destravada; o A repassa como DOOR n CLOSED ("destravou, abriu
+  e fechou"). Ninguem ve a porta abrir, entao nao existe DOOR n OPEN.
 
   Regras deste lado:
     - So responde PONG se o B estiver respondendo: sem o B nao ha portas, e o
@@ -44,9 +48,9 @@ const unsigned long TEMPO_RESPOSTA       = 3000;   // espera o PC responder um C
 // ---------- protocolo I2C (igual no sketch do B) ----------
 const byte ENDERECO_B    = 8;
 const byte CMD_DESTRAVAR = 'U';  // + numero da porta
-const byte CMD_TRANCAR   = 'L';  // tranca o que ainda nao abriu
+const byte CMD_TRANCAR   = 'L';  // tranca tudo que esta destravado
 const byte CMD_CIENTE    = 'R';  // vi que o B reiniciou
-const byte BIT_REINICIOU = 7;    // no estado: bit 0..1 porta aberta, bit 7 B reiniciou
+const byte BIT_REINICIOU = 7;    // no estado: bit 0..1 porta fechou depois de destravar, bit 7 B reiniciou
 
 // ---------- LCD e teclado ----------
 LiquidCrystal lcd(12, 11, 10, 2, A0, A1);
@@ -65,8 +69,8 @@ Keypad teclado = Keypad(makeKeymap(teclas), pinosLinhas, pinosColunas, 4, 3);
 enum EstadoB { B_DESCONHECIDO, B_OK, B_FORA };
 EstadoB estadoB = B_DESCONHECIDO;
 byte falhasB = 0;
-bool portaAberta[NUM_PORTAS];
-bool precisaSincronizar = true;  // mandar HELLO + estado das portas assim que der
+bool fechou[NUM_PORTAS];         // ultimo bit "fechou" lido do B (DOOR CLOSED sai quando ele liga)
+bool precisaSincronizar = true;  // mandar HELLO assim que der
 
 bool pingRecebido = false;  // ja chegou algum PING desde que ligou
 bool pcSumiu = false;       // chegou PING antes, mas faz mais de 6 s que nao chega
@@ -174,10 +178,10 @@ bool enviarAoB(byte cmd, byte arg) {
   return false;
 }
 
-void avisarPorta(byte i) {
+void avisarFechou(byte i) {
   Serial.print("DOOR ");
   Serial.print(i + 1);
-  Serial.print(portaAberta[i] ? " OPEN\n" : " CLOSED\n");
+  Serial.print(" CLOSED\n");
 }
 
 void consultarB() {
@@ -213,24 +217,23 @@ void consultarB() {
     enviarAoB(CMD_CIENTE, 0);
     precisaSincronizar = true;  // o B reiniciou: trancou tudo
   }
+  // O B liga o bit no click de fechar e so desliga no proximo destravar.
   for (byte i = 0; i < NUM_PORTAS; i++) {
-    bool aberta = estado & (1 << i);
-    if (aberta != portaAberta[i]) {
-      portaAberta[i] = aberta;
-      if (!precisaSincronizar) avisarPorta(i);  // na sincronizacao vao todas juntas
-    }
+    bool clicou = estado & (1 << i);
+    // na sincronizacao nao avisa: o HELLO ja desfaz o que estava em andamento
+    if (clicou && !fechou[i] && !precisaSincronizar) avisarFechou(i);
+    fechou[i] = clicou;
   }
 }
 
 // HELLO: "liguei e tranquei tudo". O backend desfaz as operacoes em andamento
-// e manda o LCD de repouso. Depois vai o estado de cada porta.
+// e manda o LCD de repouso.
 void sincronizar() {
   if (!precisaSincronizar || estadoB != B_OK || pcSumiu) return;
   enviarAoB(CMD_TRANCAR, 0);
   Serial.print("HELLO ");
   Serial.print(NUM_PORTAS);
   Serial.print('\n');
-  for (byte i = 0; i < NUM_PORTAS; i++) avisarPorta(i);
   precisaSincronizar = false;
 }
 
@@ -395,7 +398,7 @@ void setup() {
   Wire.begin();
   Wire.setWireTimeout(25000, true);  // fio solto no I2C nao trava o A
 
-  for (byte i = 0; i < NUM_PORTAS; i++) portaAberta[i] = false;
+  for (byte i = 0; i < NUM_PORTAS; i++) fechou[i] = false;
   atualizarLCD();
 }
 

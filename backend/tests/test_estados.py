@@ -9,10 +9,10 @@ def test_caminho_feliz():
     assert transicionar("RESERVADO", "iniciar_deposito") == "DEPOSITANDO"
     assert transicionar("DEPOSITANDO", "depositar") == "PRONTO"
     assert transicionar("PRONTO", "iniciar_retirada") == "RETIRANDO"
-    assert transicionar("RETIRANDO", "porta_abriu") == "RETIRADO"
+    assert transicionar("RETIRANDO", "retirar") == "RETIRADO"
 
 
-def test_porta_que_nao_abre_volta_ao_status_anterior():
+def test_porta_que_nao_fecha_volta_ao_status_anterior():
     assert transicionar("DEPOSITANDO", "deposito_falhou") == "RESERVADO"
     assert transicionar("RETIRANDO", "retirada_falhou") == "PRONTO"
     assert transicionar("RECOLHENDO", "recolha_falhou") == "EXPIRADO"

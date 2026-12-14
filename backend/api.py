@@ -62,7 +62,7 @@ class Comando(BaseModel):
 
 
 class LinhaArduino(BaseModel):
-    linha: str = Field(max_length=40, examples=["DOOR 1 OPEN", "CODE 123456"])
+    linha: str = Field(max_length=40, examples=["DOOR 1 CLOSED", "CODE 123456"])
 
 
 # ---------- formatos de saída ----------
@@ -100,9 +100,9 @@ def para_painel(doc: dict) -> dict:
     }
 
 
-def porta_para_painel(porta: dict) -> dict:
+def porta_para_painel(porta_id: int) -> dict:
     """Formato que o painel da Helena já esperava, com `operacao` dentro da porta."""
-    ocupante = db.pedido_na_porta(porta["_id"])
+    ocupante = db.pedido_na_porta(porta_id)
     operacao = None
     estado = "LIVRE"
     if ocupante:
@@ -110,9 +110,8 @@ def porta_para_painel(porta: dict) -> dict:
         if ocupante["status"] in estados.EM_OPERACAO:
             operacao = {"tipo": TIPO_OPERACAO[ocupante["status"]], "pedido_id": ocupante["_id"], "alerta": False}
     return {
-        "id": porta["_id"],
+        "id": porta_id,
         "estado": estado,
-        "aberta": porta["aberta"],
         "pedido_id": ocupante["_id"] if ocupante else None,
         "operacao": operacao,
     }
@@ -263,7 +262,7 @@ def criar_app(fake: bool = False, database=None, iniciar_serial: bool = True) ->
         ativos = db.listar_pedidos({"status": {"$nin": estados.FINAIS}})
         finalizados = db.listar_pedidos({"status": {"$in": estados.FINAIS}}, limite=10)
         return {
-            "portas": [porta_para_painel(p) for p in db.listar_portas()],
+            "portas": [porta_para_painel(p) for p in config.PORTAS],
             "pedidos": [para_painel(p) for p in ativos + finalizados],
             "eventos": db.listar_eventos(30),
             "arduino": ponte.status(),
@@ -273,12 +272,12 @@ def criar_app(fake: bool = False, database=None, iniciar_serial: bool = True) ->
 
     @app.post("/api/pedidos/{pedido_id}/depositar", dependencies=painel_auth)
     def depositar(pedido_id: str):
-        """Destrava a porta reservada. Vira PRONTO quando o sensor avisar que abriu e fechou."""
+        """Destrava a porta reservada. Vira PRONTO no clique de fechar da porta (DOOR n CLOSED)."""
         return para_painel(executar(armario.iniciar_deposito, pedido_id))
 
     @app.post("/api/pedidos/{pedido_id}/recolher", dependencies=painel_auth)
     def recolher(pedido_id: str):
-        """Destrava a porta de um pedido EXPIRADO. Vira DEVOLVIDO quando a porta abrir e fechar."""
+        """Destrava a porta de um pedido EXPIRADO. Vira DEVOLVIDO no clique de fechar da porta."""
         return para_painel(executar(armario.iniciar_recolha, pedido_id))
 
     @app.post("/api/pedidos/{pedido_id}/cancelar", dependencies=painel_auth)
@@ -292,11 +291,9 @@ def criar_app(fake: bool = False, database=None, iniciar_serial: bool = True) ->
 
     @app.post("/api/arduino/comando", dependencies=painel_auth)
     def enviar_comando(entrada: Comando):
-        """Rota de teste. Um UNLOCK daqui não dispara alarme de violação por alguns segundos."""
+        """Rota de teste: manda um comando do protocolo direto para o Arduino."""
         if not comando_valido(entrada.comando):
             raise HTTPException(status_code=400, detail="comando fora do protocolo")
-        if entrada.comando.startswith("UNLOCK "):
-            armario.unlock_manual(int(entrada.comando.split()[1]))
         try:
             ponte.enviar(entrada.comando)
         except ConnectionError as erro:

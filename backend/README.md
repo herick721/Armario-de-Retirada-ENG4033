@@ -40,27 +40,28 @@ pytest backend -v
 
 Rodam sem MongoDB (mongomock) e sem Arduino, com relógio controlável
 (`db.avancar_relogio`). Cobrem contas e sessão, compra com reserva ou fila,
-fila andando, depósito, retirada que só conta quando a porta abre, porta que
-não abre (código continua valendo), código novo invalidando o antigo,
-bloqueio do teclado, expiração e recolha, violação e reinício do servidor e do
-Arduino no meio de uma operação.
+fila andando, depósito e retirada que só contam no clique de fechar da porta,
+porta que não fecha a tempo (alerta, código continua valendo), código novo
+invalidando o antigo, bloqueio do teclado, expiração e recolha e reinício do
+servidor e do Arduino no meio de uma operação.
 
 ## Testar o fluxo inteiro no modo `--fake`
 
 1. Na loja, crie uma conta e compre. Com porta livre aparece a porta e o
    código em **Meus pedidos**. Compre com mais duas contas: a terceira entra na fila.
-2. No painel, clique **Depositar** no primeiro pedido. Na bancada, **Abrir 1**
-   e **Fechar 1**. A loja muda para "Pronto na porta 1" e chega um aviso.
+2. No painel, clique **Depositar** no primeiro pedido. Na bancada, **Fechar 1**
+   (o clique da chave quando a porta fecha). A loja muda para "Pronto na
+   porta 1" e chega um aviso.
 3. No terminal do servidor, digite `CODE <código>` (ou use **Código válido 1**
-   na bancada) e depois **Abrir 1** / **Fechar 1**. O pedido vira "Retirado" e
-   a porta 1 vai para o primeiro da fila, que recebe o aviso.
+   na bancada) e depois **Fechar 1** (ou `DOOR 1 CLOSED` no terminal). O pedido
+   vira "Retirado" e a porta 1 vai para o primeiro da fila, que recebe o aviso.
 
 ## Arquivos
 
 | Arquivo | Faz |
 |---|---|
 | `api.py` | rotas da API e as páginas da pasta `interface/` |
-| `armario.py` | regras: compra, fila, depósito, retirada, recolha, prazos, violação |
+| `armario.py` | regras: compra, fila, depósito, retirada, recolha, prazos |
 | `estados.py` | máquina de estados do pedido; `aplicar()` grava de forma atômica |
 | `codigos.py` | gera e identifica códigos (só HMAC no banco); bloqueio do teclado |
 | `contas.py` | contas de cliente (scrypt), login e sessão |
@@ -75,9 +76,11 @@ Arduino no meio de uma operação.
 ## Eventos (para o painel)
 
 Todo evento tem `nivel` (`info` ou `alerta`) e um `detalhe` legível. Os
-alertas: `ALERTA_VIOLACAO` (porta abriu sem UNLOCK, manda `BEEP ALARM`),
-`ALERTA_CODIGO_REUSADO`, `ALERTA_TECLADO_BLOQUEADO`, `ALERTA_PORTA_ABERTA_DEMAIS`
-(mais de 60 s), `ALERTA_PRAZO_VENCIDO` (recolher), `ALERTA_DEPOSITO_ATRASADO` e
-`ALERTA_EMAIL_FALHOU`.
+alertas: `ALERTA_DEPOSITO_SEM_FECHAR`, `ALERTA_RETIRADA_SEM_FECHAR` e
+`ALERTA_RECOLHA_SEM_FECHAR` (destravou e não veio o clique de fechar em 30 s,
+ou o Arduino reiniciou no meio: confira se a porta ficou aberta),
+`ALERTA_CODIGO_REUSADO`, `ALERTA_TECLADO_BLOQUEADO`, `ALERTA_PRAZO_VENCIDO`
+(recolher), `ALERTA_DEPOSITO_ATRASADO` e `ALERTA_EMAIL_FALHOU`. O sensor só vê a
+porta fechar, então não há alerta de violação nem de porta aberta demais.
 
 O código digitado nunca vai para o log, para o painel nem para os avisos.

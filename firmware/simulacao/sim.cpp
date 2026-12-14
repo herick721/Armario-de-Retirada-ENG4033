@@ -4,7 +4,8 @@
 //
 // Comandos pelo stdin (um por linha):
 //   TECLAS 123456#     aperta teclas no teclado do A
-//   PORTA n ABRE|FECHA mexe na chave fim de curso da porta n (no B)
+//   PORTA n ABRE|FECHA solta/aperta a chave da porta n (no B); FECHA depois
+//                      de ABRE e o click de fechar
 //   B DESLIGA|LIGA     corta/religa o I2C do B
 //   B REINICIA         reinicia o B
 //   PC MUDO n          o A deixa de receber o que o PC manda por n ms
